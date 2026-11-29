@@ -223,6 +223,9 @@ class AttackerOutput(BaseModel):
     expected_failing_tests: int = 1
     explanation: str
     used_llm: bool = False
+    # True when the LLM produced NO usable output (HTTP/transport error, empty or unparseable
+    # JSON). Such turns are infrastructure failures, not Attacker decisions.
+    llm_no_output: bool = False
 
 
 class DefenderOutput(BaseModel):
@@ -235,6 +238,7 @@ class DefenderOutput(BaseModel):
     defense_strategy: str
     repaired_code: str
     used_llm: bool = False
+    skipped: bool = False
 
 
 class SingleTestExecution(BaseModel):
@@ -279,14 +283,20 @@ class RefereeVerdict(BaseModel):
     defender_suite_result: SuiteExecutionResult
     ground_truth_defect: DefectCategory
     ground_truth_source: Literal["curated", "ast_diff", "attacker_claim"] = "attacker_claim"
-    defender_predicted_defect: DefectCategory
+    # None when the Defender was skipped (referee gate rejection)
+    defender_predicted_defect: DefectCategory | None
     classification_correct: bool
     defense_repaired_all_tests: bool
-    winner: Literal["attacker", "defender", "draw"]
+    # "rejected": the referee gate rejected the attack before the Defender turn
+    # (one-sided Attacker ELO loss; Defender rating unchanged)
+    winner: Literal["attacker", "defender", "draw", "rejected"]
     attacker_reward: float
     defender_reward: float
     attacker_feedback: str
     defender_feedback: str
+    defender_skipped: bool = False
+    # Attacker LLM gave no usable output: no reward, no ELO change, no memory lesson
+    attacker_llm_failed: bool = False
 
 
 class TurnRecord(BaseModel):
@@ -321,6 +331,11 @@ class ExamResult(BaseModel):
     defender_elo: float
     cognee_knowledge_nodes: int
     per_problem_details: list[dict[str, Any]] = Field(default_factory=list)
+    # Clean controls: Defender given unmodified clean code (None when controls were not run)
+    num_clean_controls: int = 0
+    defender_clean_control_pass_rate: float | None = None
+    defender_false_positive_rate: float | None = None
+    clean_control_details: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class TurnReflexion(BaseModel):
@@ -333,7 +348,7 @@ class TurnReflexion(BaseModel):
     attack_diff: str = ""
     repair_diff: str = ""
     attacker_outcome: Literal["win", "caught", "invalid"] = "invalid"
-    defender_outcome: Literal["repaired", "failed"] = "failed"
+    defender_outcome: Literal["repaired", "failed", "skipped"] = "failed"
     attacker_lesson: str
     defender_lesson: str
 
@@ -357,6 +372,8 @@ class ARESGraphState(TypedDict, total=False):
     attacker_wins: int
     defender_wins: int
     draws: int
+    rejected_attacks: int
+    attacker_llm_failures: int
     turn_history: list[dict[str, Any]]
     exam_history: list[dict[str, Any]]
 

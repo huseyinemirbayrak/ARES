@@ -189,6 +189,21 @@ def build_parser(cfg: dict[str, Any] | None = None) -> argparse.ArgumentParser:
         help="Inspect any exported .json or .zip memory bundle and display its contents",
     )
     parser.add_argument(
+        "--memory-report",
+        type=str,
+        default=None,
+        help=(
+            "Write a JSON report of what the agents learned from an existing memory store "
+            "(directory, or .json/.zip bundle) and exit. The store itself is never modified."
+        ),
+    )
+    parser.add_argument(
+        "--memory-report-out",
+        type=str,
+        default=None,
+        help="Output path for --memory-report (default: outputs/memory_reports/<store>_memory_learning_report.json)",
+    )
+    parser.add_argument(
         "--fresh-memory",
         action="store_true",
         help="Start with a clean memory store to observe full cold-start to Turn-N learning curve",
@@ -399,6 +414,77 @@ _KNOWN_SUITE_ALIASES: set[str] = {
 }
 
 
+def _handle_memory_report(source: str, out_path: str | None, num_ctx: int | None) -> int:
+    """Build `memory_learning_report.json` from an existing store without touching it."""
+    import json
+    import tempfile
+
+    from ares.agents.attacker import AttackerAgent
+    from ares.agents.defender import DefenderAgent
+    from ares.agents.llm_client import LocalLLMClient
+    from ares.datasets.loader import load_problems
+    from ares.memory.learning_report import build_memory_learning_report
+
+    src = Path(source)
+    bundle = src / "cognee_portable_graph.json" if src.is_dir() else src
+    if not bundle.exists():
+        console.print(f"[bold red]Memory bundle not found:[/bold red] {bundle}")
+        return 2
+
+    offline = LocalLLMClient(mode="adaptive_local")  # prompts are only built, never sent
+    with tempfile.TemporaryDirectory(prefix="ares_mem_report_") as tmp:
+        # Load a COPY into a scratch store so the source SQLite/JSON are never rewritten
+        memory = CogneeMemoryManager(store_dir=tmp, backend="local_graph", auto_export=False)
+        if bundle.suffix.lower() == ".json":
+            raw_ic = json.loads(bundle.read_text(encoding="utf-8")).get("defender_in_context", [])
+        else:
+            raw_ic = None
+        memory.import_portable_bundle(bundle, mode="replace")
+        report = build_memory_learning_report(
+            memory,
+            preview_problems=load_problems(exam=True),
+            attacker=AttackerAgent(llm_client=offline, hide_test_results=True),
+            defender=DefenderAgent(llm_client=offline, hide_test_results=True),
+            num_ctx=num_ctx,
+            raw_defender_in_context=raw_ic,
+        )
+        memory.close()
+    report["store_dir"] = str(src.resolve())
+
+    name = src.name if src.is_dir() else src.stem
+    dest = (
+        Path(out_path)
+        if out_path
+        else _REPO_ROOT / "outputs" / "memory_reports" / f"{name}_memory_learning_report.json"
+    )
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+
+    att = report["attacker"]
+    dfd = report["defender"]
+    warn_lines = "\n".join(f"  ! {w}" for w in report["health"]["warnings"]) or "  (none)"
+    console.print(
+        Panel.fit(
+            f"[bold magenta]ARES Memory Learning Report[/bold magenta]\n"
+            f"• Source: `{src}` -> `{dest}`\n"
+            f"• Episodes: {report['totals']['episodes']} | Attacker outcomes: {att['episodes_by_outcome']}\n"
+            f"• Defender usable lessons: {dfd['usable_lesson_episodes']} "
+            f"(verified repairs={dfd['verified_repair_lessons']}, failed={dfd['failed_repair_lessons']}) | "
+            f"excluded: {dfd['excluded_episodes']}\n"
+            f"• Max prompt: {report['health']['max_prompt_chars']} chars "
+            f"(~{report['health']['max_prompt_tokens_estimate']} tokens est.)\n"
+            f"• Warnings:\n{warn_lines}",
+            border_style="magenta",
+        )
+    )
+    return 0
+
+
+def _fmt_pct(value: float | None) -> str:
+    """Format a percentage that may be None (no data) as 'n/a'."""
+    return "n/a" if value is None else f"{value}%"
+
+
 def _resolve_dataset_arg(cli_val: str | None, yaml_val: Any) -> str | None:
     """Resolve dataset path or suite alias with CLI taking precedence over game_config.yaml."""
     if cli_val:
@@ -464,6 +550,10 @@ def main(argv: list[str] | None = None) -> int:
     # 2. On-demand Memory Inspection Mode
     if args.inspect_memory:
         return _handle_inspect_memory(args.inspect_memory)
+
+    # 3. On-demand Memory Learning Report (read-only on the source store)
+    if args.memory_report:
+        return _handle_memory_report(args.memory_report, args.memory_report_out, args.num_ctx)
 
     memory_dir = Path(args.memory_dir)
     if args.fresh_memory and memory_dir.exists():
@@ -668,12 +758,18 @@ def main(argv: list[str] | None = None) -> int:
         def handle_turn(rec: TurnRecord) -> None:
             v = rec.verdict
             att_broken = f"{v.attacker_suite_result.failed_count}/{v.attacker_suite_result.total_tests}"
-            def_passed = f"{v.defender_suite_result.passed_count}/{v.defender_suite_result.total_tests}"
+            def_passed = (
+                "skipped"
+                if v.defender_skipped
+                else f"{v.defender_suite_result.passed_count}/{v.defender_suite_result.total_tests}"
+            )
             winner_badge = (
                 "[bold red]ATTACKER[/bold red]"
                 if v.winner == "attacker"
                 else "[bold green]DEFENDER[/bold green]"
                 if v.winner == "defender"
+                else "[yellow]REJECTED[/yellow]"
+                if v.winner == "rejected"
                 else "[dim]DRAW[/dim]"
             )
             cls_badge = "[green]YES[/green]" if v.classification_correct else "[red]NO[/red]"
@@ -861,11 +957,14 @@ def main(argv: list[str] | None = None) -> int:
                 f"[bold green]Self-Play & External Exam Summary[/bold green]\n"
                 f"• Winner Scoreboard: Attacker Wins = [bold red]{scoreboard['attacker_wins']}[/bold red] | "
                 f"Defender Wins = [bold green]{scoreboard['defender_wins']}[/bold green] | "
-                f"Draws = {scoreboard['draws']}\n"
+                f"Draws = {scoreboard['draws']} | "
+                f"Rejected by referee gate = [yellow]{scoreboard.get('rejected_attacks', 0)}[/yellow] | "
+                f"Attacker LLM failures (excluded) = {scoreboard.get('attacker_llm_failures', 0)}\n"
                 f"• Final ELO Ratings: Attacker = [bold]{scoreboard['attacker_final_elo']}[/bold] | "
                 f"Defender = [bold]{scoreboard['defender_final_elo']}[/bold]\n"
                 f"• Real LLM Usage: Attacker = [bold]{llm_m.get('attacker_llm_rate_pct', 0.0)}%[/bold] | "
-                f"Defender = [bold]{llm_m.get('defender_llm_rate_pct', 0.0)}%[/bold]\n"
+                f"Defender = [bold]{_fmt_pct(llm_m.get('defender_llm_rate_on_defended_pct'))}[/bold] "
+                f"(of {scoreboard.get('defended_turns', 0)} defended turns)\n"
                 f"• Active Memory Backend: [bold magenta]{mem_sys.get('active_backend', 'local_graph').upper()}[/bold magenta] "
                 f"(Real Cognee Ingests={mem_sys.get('cognee_ingested_turns', 0)}, Searches={mem_sys.get('cognee_search_calls', 0)})\n"
                 f"• Graph & Episodic Store: [bold]{mem_sys['total_nodes']} KG nodes[/bold], "

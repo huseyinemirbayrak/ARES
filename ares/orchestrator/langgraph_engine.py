@@ -1,8 +1,10 @@
 """Real LangGraph StateGraph Orchestrator for ARES Adversarial Self-Play.
 
 Uses genuine `langgraph.graph.StateGraph` + `MemorySaver` checkpointing to coordinate:
-  select_problem_and_memory -> attacker_turn -> defender_turn
-  -> referee_evaluation -> generate_reflexion -> update_memory
+  select_problem_and_memory -> attacker_turn -> [referee gate]
+      valid 1-2 test attack  -> defender_turn -> referee_evaluation
+      invalid attack         -> referee_rejection (Defender never sees the code)
+  -> generate_reflexion -> update_memory
   -> (periodic_external_exam | next_turn | END)
 """
 
@@ -27,6 +29,7 @@ from ares.evaluation.exam_evaluator import (
     render_pre_post_markdown,
 )
 from ares.memory.cognee_memory import CogneeMemoryManager
+from ares.memory.learning_report import build_memory_learning_report
 from ares.memory.reflexion import build_turn_reflexion
 from ares.models import (
     ARESGraphState,
@@ -90,15 +93,25 @@ class ARESLangGraphOrchestrator:
         workflow.add_node("attacker_turn", self._node_attacker_turn)
         workflow.add_node("defender_turn", self._node_defender_turn)
         workflow.add_node("referee_evaluation", self._node_referee_evaluation)
+        workflow.add_node("referee_rejection", self._node_referee_rejection)
         workflow.add_node("generate_reflexion", self._node_generate_reflexion)
         workflow.add_node("update_memory", self._node_update_memory)
         workflow.add_node("periodic_external_exam", self._node_periodic_external_exam)
 
         workflow.add_edge(START, "select_problem_and_memory")
         workflow.add_edge("select_problem_and_memory", "attacker_turn")
-        workflow.add_edge("attacker_turn", "defender_turn")
+        # Referee gate BEFORE the Defender: only valid 1-2 test attacks reach the Defender.
+        workflow.add_conditional_edges(
+            "attacker_turn",
+            self._route_after_attack,
+            {
+                "defend": "defender_turn",
+                "reject": "referee_rejection",
+            },
+        )
         workflow.add_edge("defender_turn", "referee_evaluation")
         workflow.add_edge("referee_evaluation", "generate_reflexion")
+        workflow.add_edge("referee_rejection", "generate_reflexion")
         workflow.add_edge("generate_reflexion", "update_memory")
 
         workflow.add_conditional_edges(
@@ -148,6 +161,61 @@ class ARESLangGraphOrchestrator:
             "attacker_output": att_output.model_dump(),
             "attacker_suite_result": att_suite.model_dump(),
         }
+
+    def _route_after_attack(self, state: ARESGraphState) -> str:
+        """Referee gate: send the attack to the Defender only if it broke 1-2 tests."""
+        att_suite = SuiteExecutionResult.model_validate(state["attacker_suite_result"])
+        validity = self.referee.classify_attack_validity(att_suite)
+        return "defend" if validity == "valid_subtle_attack" else "reject"
+
+    def _node_referee_rejection(self, state: ARESGraphState) -> dict[str, Any]:
+        """Score a rejected attack without ever running the Defender.
+
+        The Attacker takes a one-sided ELO loss; the Defender's rating is unchanged.
+        If the Attacker LLM produced no usable output (HTTP/transport error, empty JSON),
+        the turn is an infrastructure failure: no reward, no ELO change, no memory lesson.
+        """
+        turn_id = state["turn_id"]
+        problem = CodeProblem.model_validate(state["current_problem"])
+        att_output = AttackerOutput.model_validate(state["attacker_output"])
+        att_suite = SuiteExecutionResult.model_validate(state["attacker_suite_result"])
+        llm_failed = bool(att_output.llm_no_output)
+        verdict = self.referee.evaluate_rejected_attack(
+            turn_id=turn_id,
+            problem=problem,
+            attacker_output=att_output,
+            attacker_suite=att_suite,
+            attacker_llm_failed=llm_failed,
+        )
+        skipped_defense = DefenderOutput(
+            is_defective=False,
+            predicted_defect_type="clean",
+            defect_location_line=1,
+            diagnosis="Defender skipped: attack rejected by the referee gate.",
+            defense_strategy="SKIPPED (referee gate)",
+            repaired_code="",
+            used_llm=False,
+            skipped=True,
+        )
+        cur_att_elo = state.get("attacker_elo", self.initial_elo)
+        cur_def_elo = state.get("defender_elo", self.initial_elo)
+        update: dict[str, Any] = {
+            "verdict": verdict.model_dump(),
+            "defender_memories": [],
+            "defender_output": skipped_defense.model_dump(),
+        }
+        if llm_failed:
+            update["attacker_elo"] = cur_att_elo
+            update["defender_elo"] = cur_def_elo
+            update["attacker_llm_failures"] = state.get("attacker_llm_failures", 0) + 1
+        else:
+            new_att_elo, new_def_elo = self.referee.penalize_rejected_attack_elo(
+                cur_att_elo, cur_def_elo
+            )
+            update["attacker_elo"] = new_att_elo
+            update["defender_elo"] = new_def_elo
+            update["rejected_attacks"] = state.get("rejected_attacks", 0) + 1
+        return update
 
     def _node_defender_turn(self, state: ARESGraphState) -> dict[str, Any]:
         turn_id = state["turn_id"]
@@ -239,7 +307,9 @@ class ARESLangGraphOrchestrator:
         )
 
         hide_results = self.defender.hide_test_results or self.attacker.hide_test_results
-        mem_ids = self.memory.record_turn_memory(
+        # Infrastructure failures (Attacker LLM gave no usable output) teach nobody anything
+        skip_learning = verdict.attacker_llm_failed
+        mem_ids = [] if skip_learning else self.memory.record_turn_memory(
             turn_id=turn_id,
             problem=problem,
             attacker_output=att_output,
@@ -251,7 +321,7 @@ class ARESLangGraphOrchestrator:
             hide_test_results=hide_results,
         )
 
-        if self.bug_collector is not None:
+        if self.bug_collector is not None and not skip_learning:
             self.bug_collector.record_turn_bug(
                 run_id=self.thread_id,
                 turn_id=turn_id,
@@ -361,6 +431,8 @@ class ARESLangGraphOrchestrator:
             "attacker_wins": 0,
             "defender_wins": 0,
             "draws": 0,
+            "rejected_attacks": 0,
+            "attacker_llm_failures": 0,
         }
 
         if num_turns > 0:
@@ -409,14 +481,24 @@ class ARESLangGraphOrchestrator:
             for t in turns
             if t["verdict"]["attack_validity"] == "valid_subtle_attack"
         )
+        # Defender metrics only count turns the Defender actually played (valid attacks)
+        defended_turns = [t for t in turns if not t["verdict"].get("defender_skipped", False)]
+        llm_failure_turns = sum(1 for t in turns if t["verdict"].get("attacker_llm_failed", False))
+        rejected_turns = total_turns - len(defended_turns) - llm_failure_turns
+        n_defended = len(defended_turns)
+
+        def _pct(num: int, den: int) -> float | None:
+            """Percentage, or None when there is no data (den == 0) instead of a misleading 0%."""
+            return round((num / den) * 100.0, 2) if den > 0 else None
+
         full_repairs = sum(
-            1 for t in turns if t["verdict"]["defense_repaired_all_tests"]
+            1 for t in defended_turns if t["verdict"]["defense_repaired_all_tests"]
         )
         correct_classifications = sum(
-            1 for t in turns if t["verdict"]["classification_correct"]
+            1 for t in defended_turns if t["verdict"]["classification_correct"]
         )
         attacker_llm_turns = sum(1 for t in turns if t["attacker_output"].get("used_llm"))
-        defender_llm_turns = sum(1 for t in turns if t["defender_output"].get("used_llm"))
+        defender_llm_turns = sum(1 for t in defended_turns if t["defender_output"].get("used_llm"))
 
         exam_improvement: dict[str, Any] = {}
         pre_post_comparison: dict[str, Any] = {}
@@ -462,6 +544,12 @@ class ARESLangGraphOrchestrator:
                     - first_ex["cognee_knowledge_nodes"]
                 ),
             }
+            for ctrl_key in ("defender_clean_control_pass_rate", "defender_false_positive_rate"):
+                b_val = first_ex.get(ctrl_key)
+                a_val = last_ex.get(ctrl_key)
+                exam_improvement[f"{ctrl_key}_delta"] = (
+                    round(a_val - b_val, 2) if a_val is not None and b_val is not None else None
+                )
             pre_post_comparison = build_pre_post_comparison(first_ex, last_ex)
             pre_post_json_path = self.output_dir / "pre_post_comparison.json"
             pre_post_md_path = self.output_dir / "pre_post_comparison.md"
@@ -488,6 +576,27 @@ class ARESLangGraphOrchestrator:
             self.bug_collector.flush() if self.bug_collector is not None else {}
         )
 
+        # Human-readable JSON of what each agent has learned (+ what it would retrieve now)
+        learning_report_path = self.output_dir / "memory_learning_report.json"
+        try:
+            learning_report = build_memory_learning_report(
+                self.memory,
+                preview_problems=self.exam_problems,
+                attacker=self.attacker,
+                defender=self.defender,
+                num_ctx=getattr(getattr(self.defender, "llm_client", None), "num_ctx", None),
+            )
+            self._atomic_write_text(
+                learning_report_path,
+                json.dumps(learning_report, indent=2, ensure_ascii=False) + "\n",
+            )
+            learning_report_info: dict[str, Any] = {
+                "path": str(learning_report_path),
+                "warnings": learning_report["health"]["warnings"],
+            }
+        except Exception as exc:  # never lose a finished run because the report failed
+            learning_report_info = {"path": None, "error": f"{type(exc).__name__}: {exc}"}
+
         memory_meta = {
             "active_backend": self.memory.active_backend,
             "backend_status_reason": self.memory.backend_status_reason,
@@ -506,6 +615,9 @@ class ARESLangGraphOrchestrator:
             "attacker_wins": final_state.get("attacker_wins", 0),
             "defender_wins": final_state.get("defender_wins", 0),
             "draws": final_state.get("draws", 0),
+            "rejected_attacks": final_state.get("rejected_attacks", rejected_turns),
+            "attacker_llm_failures": final_state.get("attacker_llm_failures", llm_failure_turns),
+            "defended_turns": n_defended,
             "attacker_final_elo": final_state.get("attacker_elo", self.initial_elo),
             "defender_final_elo": final_state.get("defender_elo", self.initial_elo),
             "langgraph_orchestrator": {
@@ -517,6 +629,7 @@ class ARESLangGraphOrchestrator:
                     "attacker_turn",
                     "defender_turn",
                     "referee_evaluation",
+                    "referee_rejection",
                     "generate_reflexion",
                     "update_memory",
                     "periodic_external_exam",
@@ -528,20 +641,41 @@ class ARESLangGraphOrchestrator:
                 "attacker_llm_rate_pct": round(
                     (attacker_llm_turns / max(1, total_turns)) * 100.0, 2
                 ),
-                "defender_llm_rate_pct": round(
-                    (defender_llm_turns / max(1, total_turns)) * 100.0, 2
-                ),
+                "attacker_llm_failure_turns": llm_failure_turns,
+                # Renamed from `defender_llm_rate_pct`: denominator is defended turns only
+                "defender_llm_rate_on_defended_pct": _pct(defender_llm_turns, n_defended),
+                # Deprecated pre-gate key, kept as None so old scripts get no KeyError
+                "defender_llm_rate_pct": None,
             },
             "self_play_metrics": {
+                "metrics_schema": "referee-gate-v1",
+                "total_turns": total_turns,
+                "defended_turns": n_defended,
+                "rejected_turns": rejected_turns,
+                "attacker_llm_failure_turns": llm_failure_turns,
                 "valid_subtle_attack_rate_pct": round(
                     (valid_attacks / max(1, total_turns)) * 100.0, 2
                 ),
-                "defender_full_repair_rate_pct": round(
-                    (full_repairs / max(1, total_turns)) * 100.0, 2
+                "rejected_attack_rate_pct": round(
+                    (rejected_turns / max(1, total_turns)) * 100.0, 2
                 ),
-                "defender_classification_accuracy_pct": round(
-                    (correct_classifications / max(1, total_turns)) * 100.0, 2
+                # Renamed from `defender_full_repair_rate_pct` / `defender_classification_accuracy_pct`
+                # (pre-gate keys divided by ALL turns, including clean no-op turns). These divide by
+                # defended turns (valid attacks that reached the Defender) and are NOT comparable
+                # with pre-gate reports.
+                # None (not 0%) when the Defender played no turns
+                "defender_full_repair_rate_on_defended_pct": _pct(full_repairs, n_defended),
+                "defender_classification_accuracy_on_defended_pct": _pct(
+                    correct_classifications, n_defended
                 ),
+                # Deprecated pre-gate keys, kept as None so old scripts get no KeyError
+                "defender_full_repair_rate_pct": None,
+                "defender_classification_accuracy_pct": None,
+                "deprecated_keys": [
+                    "self_play_metrics.defender_full_repair_rate_pct",
+                    "self_play_metrics.defender_classification_accuracy_pct",
+                    "llm_usage_metrics.defender_llm_rate_pct",
+                ],
             },
             "memory_system": memory_meta,
             "cognee_portable_memory": memory_meta,
@@ -549,6 +683,7 @@ class ARESLangGraphOrchestrator:
             "pre_post_comparison": pre_post_comparison,
             "pre_post_report_paths": pre_post_report_paths,
             "generated_bug_dataset": generated_bug_summary,
+            "memory_learning_report": learning_report_info,
             "external_exams": exams,
         }
 

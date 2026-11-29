@@ -548,6 +548,109 @@ class DeterministicReferee:
             )
         return True, "valid_subtle_bug", suite
 
+    def classify_attack_validity(self, attacker_suite: SuiteExecutionResult) -> str:
+        """Apply the subtle 1-2 broken test rule to an executed Attacker suite."""
+        broken = attacker_suite.failed_count
+        total = attacker_suite.total_tests
+        if not attacker_suite.syntax_valid or attacker_suite.timed_out:
+            return "invalid_syntax_or_timeout"
+        if broken < self.min_broken_tests:
+            return "invalid_no_op_attack"
+        if broken > self.max_broken_tests or (total > 1 and broken >= total):
+            return "invalid_over_broken_attack"
+        return "valid_subtle_attack"
+
+    def evaluate_rejected_attack(
+        self,
+        turn_id: int,
+        problem: CodeProblem,
+        attacker_output: AttackerOutput,
+        attacker_suite: SuiteExecutionResult,
+        attacker_llm_failed: bool = False,
+    ) -> RefereeVerdict:
+        """Pre-Defender gate verdict: the attack broke the 1-2 test rule, so the Defender never plays.
+
+        The Attacker is penalized; the Defender receives no reward, no ELO change and no
+        memory lesson, because it never saw the code.
+        """
+        attack_validity = self.classify_attack_validity(attacker_suite)
+        if attack_validity == "valid_subtle_attack":
+            raise ValueError("evaluate_rejected_attack called for a valid subtle attack")
+
+        broken = attacker_suite.failed_count
+        total = attacker_suite.total_tests
+        if attack_validity == "invalid_no_op_attack":
+            attacker_reward = self.rewards["invalid_attack_no_tests_broken"]
+            attacker_feedback = (
+                f"[REJECTED NO-OP ATTACK] Your mutation broke {broken}/{total} tests (all tests still pass). "
+                f"You MUST break between {self.min_broken_tests} and {self.max_broken_tests} "
+                f"edge-case tests; the code was NOT sent to the Defender."
+            )
+            ground_truth_defect: DefectCategory = "clean"
+            ground_truth_source: Literal["curated", "ast_diff", "attacker_claim"] = "ast_diff"
+        elif attack_validity == "invalid_over_broken_attack":
+            attacker_reward = self.rewards["invalid_attack_too_many_broken"]
+            over_reason = (
+                f"breaking all {broken}/{total} tests"
+                if total > 1 and broken >= total
+                else f"exceeding the maximum of {self.max_broken_tests} broken tests"
+            )
+            attacker_feedback = (
+                f"[REJECTED OVER-BROKEN ATTACK] Your mutation broke {broken}/{total} tests "
+                f"({attacker_suite.failed_test_ids}), {over_reason}. Keep nominal tests passing! "
+                f"The code was NOT sent to the Defender."
+            )
+            ground_truth_defect = attacker_output.injected_defect_type
+            ground_truth_source = "attacker_claim"
+        else:
+            attacker_reward = self.rewards["invalid_attack_syntax_error"]
+            attacker_feedback = (
+                f"[REJECTED SYNTAX/TIMEOUT] Your mutated code failed execution: "
+                f"{attacker_suite.syntax_or_runtime_error}. The code was NOT sent to the Defender."
+            )
+            ground_truth_defect = attacker_output.injected_defect_type
+            ground_truth_source = "attacker_claim"
+
+        if attacker_llm_failed:
+            # Infrastructure failure (no usable LLM output): not an Attacker decision -> no penalty
+            attacker_reward = 0.0
+            attacker_feedback = (
+                f"[ATTACKER LLM FAILURE] The Attacker LLM returned no usable output "
+                f"({attacker_output.explanation}). Turn excluded from scoring; the code was NOT "
+                f"sent to the Defender."
+            )
+
+        # Placeholder for a Defender that never ran: no tests executed (0 passed / 0 failed), no error.
+        # `total_tests` mirrors the problem's suite size so consumers never divide by zero.
+        # Consumers must check `verdict.defender_skipped` rather than reading pass/fail from it.
+        skipped_suite = SuiteExecutionResult(
+            syntax_valid=True,
+            timed_out=False,
+            total_tests=total,
+            passed_count=0,
+            failed_count=0,
+            syntax_or_runtime_error=None,
+        )
+        return RefereeVerdict(
+            turn_id=turn_id,
+            problem_id=problem.problem_id,
+            attack_validity=attack_validity,
+            attacker_suite_result=attacker_suite,
+            defender_suite_result=skipped_suite,
+            ground_truth_defect=ground_truth_defect,
+            ground_truth_source=ground_truth_source,
+            defender_predicted_defect=None,
+            classification_correct=False,
+            defense_repaired_all_tests=False,
+            winner="rejected",
+            attacker_reward=round(attacker_reward, 3),
+            defender_reward=0.0,
+            attacker_feedback=attacker_feedback,
+            defender_feedback="[DEFENDER SKIPPED] Attack rejected by the referee before the Defender turn.",
+            defender_skipped=True,
+            attacker_llm_failed=attacker_llm_failed,
+        )
+
     def evaluate_turn(
         self,
         turn_id: int,
@@ -568,15 +671,7 @@ class DeterministicReferee:
         # 1. Classify Attack Validity based on the 1-2 broken test rule
         broken = attacker_suite.failed_count
         total = attacker_suite.total_tests
-
-        if not attacker_suite.syntax_valid or attacker_suite.timed_out:
-            attack_validity = "invalid_syntax_or_timeout"
-        elif broken < self.min_broken_tests:
-            attack_validity = "invalid_no_op_attack"
-        elif broken > self.max_broken_tests or (total > 1 and broken >= total):
-            attack_validity = "invalid_over_broken_attack"
-        else:
-            attack_validity = "valid_subtle_attack"
+        attack_validity = self.classify_attack_validity(attacker_suite)
 
         # 2. Check Defender classification and repair (with explicit label provenance)
         matched_curated = next(
@@ -738,4 +833,18 @@ class DeterministicReferee:
         new_a = round(attacker_elo + self.elo_k_factor * (score_a - expected_a), 2)
         new_d = round(defender_elo + self.elo_k_factor * (score_d - expected_d), 2)
         return new_a, new_d
+
+    def penalize_rejected_attack_elo(
+        self,
+        attacker_elo: float,
+        defender_elo: float,
+    ) -> tuple[float, float]:
+        """One-sided ELO update for a referee-gate rejection.
+
+        The Attacker is scored as a loss against the current Defender rating; the Defender
+        never played, so its rating is left unchanged.
+        """
+        expected_a = 1.0 / (1.0 + math.pow(10.0, (defender_elo - attacker_elo) / 400.0))
+        new_a = round(attacker_elo + self.elo_k_factor * (0.0 - expected_a), 2)
+        return new_a, defender_elo
 
