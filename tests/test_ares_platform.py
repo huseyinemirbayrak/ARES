@@ -257,7 +257,20 @@ def test_end_to_end_langgraph_25_turns_and_external_exams(tmp_path: Path) -> Non
     )
 
     assert scoreboard["total_turns"] == 25
-    assert scoreboard["attacker_wins"] + scoreboard["defender_wins"] + scoreboard["draws"] == 25
+    assert (
+        scoreboard["attacker_wins"]
+        + scoreboard["defender_wins"]
+        + scoreboard["draws"]
+        + scoreboard["rejected_attacks"]
+        + scoreboard["attacker_llm_failures"]
+        == 25
+    )
+    assert (
+        scoreboard["defended_turns"]
+        + scoreboard["rejected_attacks"]
+        + scoreboard["attacker_llm_failures"]
+        == 25
+    )
     assert scoreboard["langgraph_orchestrator"]["checkpointer"] == "MemorySaver"
     assert "generate_reflexion" in scoreboard["langgraph_orchestrator"]["nodes"]
     assert scoreboard["memory_system"]["active_backend"] == "local_graph"

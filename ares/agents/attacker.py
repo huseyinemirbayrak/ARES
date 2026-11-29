@@ -102,11 +102,14 @@ class AttackerAgent:
         if self.llm_client.is_live_llm_available():
             current_user_prompt = user_prompt
             last_reason = "No JSON response returned"
+            last_had_output = False
             for attempt in range(self.max_static_retries + 1):
                 llm_json = self.llm_client.generate_json(system_prompt, current_user_prompt)
                 if not llm_json:
                     last_reason = self.llm_client.last_error or "Unparseable or empty JSON"
+                    last_had_output = False
                 else:
+                    last_had_output = True
                     valid, reason = self._validate_llm_attack_reason(llm_json, problem)
                     if valid:
                         defect_cat = normalize_defect_category(
@@ -158,6 +161,7 @@ class AttackerAgent:
                     expected_failing_tests=0,
                     explanation=f"Strict LLM mode active; LLM failed validation: {last_reason}",
                     used_llm=True,
+                    llm_no_output=not last_had_output,
                 )
         elif self.strict_llm:
             detail = (

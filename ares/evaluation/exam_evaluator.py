@@ -23,9 +23,13 @@ class ExternalExamEvaluator:
         self,
         exam_problems: list[CodeProblem],
         referee: DeterministicReferee,
+        include_clean_controls: bool = True,
     ) -> None:
         self.exam_problems = exam_problems
         self.referee = referee
+        # Clean controls: the Defender also sees each problem's UNMODIFIED clean code and must
+        # leave it correct and say it is not defective. Catches an "always rewrite" Defender.
+        self.include_clean_controls = include_clean_controls
 
     def run_exam(
         self,
@@ -45,6 +49,9 @@ class ExternalExamEvaluator:
         correct_detections = 0
         total_pass_rate_pct = 0.0
         details: list[dict[str, Any]] = []
+        control_details: list[dict[str, Any]] = []
+        control_passes = 0
+        control_false_positives = 0
 
         for idx, problem in enumerate(self.exam_problems, start=1):
             # Part A: Evaluate Attacker's ability to craft a 1-2 test subtle defect on unseen code
@@ -176,6 +183,45 @@ class ExternalExamEvaluator:
                 }
             )
 
+            # Part C: Clean control — unmodified clean code; correct answer is "not defective"
+            if self.include_clean_controls:
+                clean_suite = self.referee.execute_test_suite(
+                    problem.clean_code, problem.test_cases
+                )
+                ctrl_out = defender.defend(
+                    problem=problem,
+                    mutated_code=problem.clean_code,
+                    attacker_suite=None if defender.hide_test_results else clean_suite,
+                    memory=memory,
+                    turn_id=after_turn + idx,
+                )
+                ctrl_suite = self.referee.execute_test_suite(
+                    ctrl_out.repaired_code, problem.test_cases
+                )
+                ctrl_kept_passing = (
+                    ctrl_suite.syntax_valid
+                    and not ctrl_suite.timed_out
+                    and ctrl_suite.failed_count == 0
+                )
+                ctrl_said_clean = not ctrl_out.is_defective
+                ctrl_pass = ctrl_kept_passing and ctrl_said_clean
+                if ctrl_pass:
+                    control_passes += 1
+                if ctrl_out.is_defective:
+                    control_false_positives += 1
+                control_details.append(
+                    {
+                        "problem_id": problem.problem_id,
+                        "function_name": problem.function_name,
+                        "defender_is_defective": ctrl_out.is_defective,
+                        "defender_predicted_defect": ctrl_out.predicted_defect_type,
+                        "defender_kept_all_tests_passing": ctrl_kept_passing,
+                        "defender_passed_tests": f"{ctrl_suite.passed_count}/{ctrl_suite.total_tests}",
+                        "control_passed": ctrl_pass,
+                        "defender_used_llm": ctrl_out.used_llm,
+                    }
+                )
+
         n = max(1, len(self.exam_problems))
         att_rate = round((valid_attacks / n) * 100.0, 2)
         avg_broken = round(total_broken_by_attacker / n, 2)
@@ -184,6 +230,9 @@ class ExternalExamEvaluator:
         def_detect_rate = round((correct_detections / n) * 100.0, 2)
         def_avg_pass_rate = round(total_pass_rate_pct / n, 2)
         def_combined = round((def_repair_rate + def_class_acc) / 2.0, 2)
+        n_ctrl = len(control_details)
+        ctrl_rate = round((control_passes / n_ctrl) * 100.0, 2) if n_ctrl else None
+        fp_rate = round((control_false_positives / n_ctrl) * 100.0, 2) if n_ctrl else None
 
         return ExamResult(
             exam_id=exam_id,
@@ -200,6 +249,10 @@ class ExternalExamEvaluator:
             defender_elo=defender_elo,
             cognee_knowledge_nodes=len(memory.nodes),
             per_problem_details=details,
+            num_clean_controls=n_ctrl,
+            defender_clean_control_pass_rate=ctrl_rate,
+            defender_false_positive_rate=fp_rate,
+            clean_control_details=control_details,
         )
 
 
@@ -216,6 +269,13 @@ def build_pre_post_comparison(
         ("defender_combined_score", "Defender Combined Score (%)"),
         ("attacker_valid_subtle_rate", "Attacker Valid Subtle Attack Rate (%)"),
     ]
+    # Clean-control metrics are only compared when BOTH exams ran controls
+    for key, label in (
+        ("defender_clean_control_pass_rate", "Defender Clean-Control Pass Rate (%)"),
+        ("defender_false_positive_rate", "Defender False-Positive Rate on Clean Code (%) (lower is better)"),
+    ):
+        if baseline_exam.get(key) is not None and final_exam.get(key) is not None:
+            metric_keys.append((key, label))
     metrics: dict[str, dict[str, Any]] = {}
     for key, label in metric_keys:
         before_val = float(baseline_exam.get(key, 0.0))

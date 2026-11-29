@@ -13,7 +13,10 @@
 
 2. **Gerçek LangGraph Orkestratörü (`ARESLangGraphOrchestrator`)**:
    - Gerçek `langgraph.graph.StateGraph` + `MemorySaver` checkpoint yapısıyla çalışır:
-     `select_problem_and_memory` -> `attacker_turn` -> `defender_turn` -> `referee_evaluation` -> `generate_reflexion` -> `update_memory` -> (`periodic_external_exam` | sonraki tur | `END`).
+     `select_problem_and_memory` -> `attacker_turn` -> **[Hakem kapısı]** -> `defender_turn` -> `referee_evaluation` -> `generate_reflexion` -> `update_memory` -> (`periodic_external_exam` | sonraki tur | `END`).
+   - **Hakem kapısı (Defender'dan önce):** Saldırganın kodu önce testlerden geçirilir. Yalnızca 1–2 test bozan geçerli saldırılar Defender'a gider. 0 test bozan (tüm testler geçiyor), 2'den fazla test bozan veya sözdizimi/zaman aşımı hatalı saldırılar `referee_rejection` düğümüne gider: Defender hiç çalışmaz; Saldırgan ceza puanı ve tek taraflı ELO kaybı alır, yalnızca Saldırgan dersi hafızaya yazılır (`winner="rejected"`, `defender_skipped=true`).
+   - **LLM/sunucu hataları:** Saldırgan LLM'i hiç kullanılabilir çıktı vermezse (HTTP hatası, boş/bozuk JSON) tur `attacker_llm_failed=true` olarak işaretlenir; ödül, ELO değişimi, hafıza dersi veya bug kaydı üretilmez.
+   - **Skor tablosu:** `rejected_attacks`, `attacker_llm_failures` ve `defended_turns` ayrı raporlanır. Defender oranları yalnızca Defender'ın oynadığı turlar üzerinden hesaplanır (`*_on_defended_pct`; hiç tur oynanmadıysa `null`). Eski `defender_full_repair_rate_pct`, `defender_classification_accuracy_pct`, `defender_llm_rate_pct` anahtarları geriye dönük uyumluluk için `null` olarak durur ve kapı öncesi raporlarla karşılaştırılamaz.
 
 3. **Çift Arka Uçlu Hafıza Yönetimi (`CogneeMemoryManager` / `ARESMemoryManager`)**:
    - `--memory-backend cognee`: Gerçek `cognee` Python SDK (`cognee.add`, `cognee.cognify`, `cognee.search`, `cognee.prune`) kullanır; kurulu/erişilebilir değilse sahtelemeden açık hata verir.
@@ -27,6 +30,8 @@
 
 5. **Ana Test (`external_exam_benchmark.json`), Önce/Sonra Gelişim Raporu ve Doğrulanmış Bug Veriseti Üretimi**:
    - Oyun başlamadan önce (**Turn 0**) sabit ana test seti (`ares/datasets/external_exam_benchmark.json`) üzerinde Defender'ın bug tespit, sınıflandırma ve tam onarım başarısı ölçülür; self-play bittikten sonra (**Turn N**) aynı test tekrar koşulup `outputs/pre_post_comparison.md` ve `outputs/pre_post_comparison.json` dosyalarında problem bazlı gelişim (`GAINED`, `REGRESSED`, `ALWAYS_SOLVED`, `STILL_UNSOLVED`) raporlanır.
+   - **Hafıza öğrenme raporu:** Her koşunun sonunda `outputs/memory_learning_report.json` yazılır. Bu raporda Saldırganın öğrendikleri (kazanan ve yakalanan saldırı değişiklikleri, en iyi stratejiler), Defender'ın öğrendikleri (doğrulanmış ve başarısız onarımlar, bug türüne göre bilgi), Defender'dan neyin neden dışlandığı, her sınav sorusunda ajanların şu an hangi dersleri göreceği ve hafıza sağlığı (prompt boyutu ile `num_ctx` karşılaştırması, uyarılar) bulunur. Var olan bir hafıza için kaynak dosyalara dokunmadan: `uv run python run_ares.py --memory-report memory_store/<klasör> --num-ctx 4096`.
+   - **Temiz kontrol soruları:** Her sınav probleminde Defender ayrıca değiştirilmemiş temiz kodu da görür; doğru cevap "bug yok" demek ve kodu doğru bırakmaktır. `defender_clean_control_pass_rate` ve `defender_false_positive_rate` (düşük daha iyi) her koda "bozuk" diyen bir Defender'ı ortaya çıkarır. Bozuk sorular için metrikler (`defender_full_repair_rate` vb.) yalnızca bozuk sorular üzerinden hesaplanmaya devam eder.
    - Oyun boyunca Attacker'ın ürettiği ve Hakem tarafından **gerçekten 1–2 test kırdığı doğrulanan** tüm benzersiz bug'lar (hem Defender'ı yenenler hem Defender'ın yakaladıkları) AST tekilleştirmesiyle `generated_datasets/` klasörüne (`generated_bugs.jsonl`, `generated_exam_benchmark.json`, `dataset_manifest.json`) kaydedilir.
 
 6. **Tak-Çıkar Veriseti Adaptörü (`PlugAndPlayDatasetAdapter`)**:

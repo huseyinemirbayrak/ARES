@@ -126,7 +126,12 @@ def build_turn_reflexion(
     feat_str = ", ".join(ast_features)
 
     attack_diff = compute_compact_diff(problem.clean_code, attacker_output.mutated_code)
-    repair_diff = compute_compact_diff(attacker_output.mutated_code, defender_output.repaired_code)
+    defender_skipped = bool(getattr(verdict, "defender_skipped", False))
+    repair_diff = (
+        ""
+        if defender_skipped
+        else compute_compact_diff(attacker_output.mutated_code, defender_output.repaired_code)
+    )
 
     att_failed = verdict.attacker_suite_result.failed_count
     total = verdict.attacker_suite_result.total_tests
@@ -198,7 +203,11 @@ def build_turn_reflexion(
         )
 
     # 2. Defender Reflexion Lesson (NEVER leaks ground-truth `problem.clean_code`, and hides test IDs/counts under hide_test_results!)
-    if verdict.defense_repaired_all_tests:
+    if defender_skipped:
+        # Referee gate rejected the attack: the Defender never saw this code, so it learns nothing.
+        def_outcome = "skipped"
+        def_lesson = ""
+    elif verdict.defense_repaired_all_tests:
         def_outcome = "repaired"
         cls_note = (
             "Classification matched."

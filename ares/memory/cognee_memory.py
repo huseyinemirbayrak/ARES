@@ -326,8 +326,11 @@ class CogneeMemoryManager:
             s_stats["over_broken"] += 1
         self.attacker_strategy_stats[strat_key] = s_stats
 
+        defender_skipped = bool(getattr(verdict, "defender_skipped", False))
+
         # 2. Update Defender repair knowledge — STRICTLY NO ground-truth `clean_code` leakage!
-        d_know = self.defender_repair_knowledge.get(
+        #    Skipped entirely when the referee gate rejected the attack (Defender never played).
+        d_know = None if defender_skipped else self.defender_repair_knowledge.get(
             verdict.ground_truth_defect,
             {
                 "defect_type": verdict.ground_truth_defect,
@@ -339,30 +342,31 @@ class CogneeMemoryManager:
                 "verified_repairs": {},
             },
         )
-        d_know.setdefault("defect_type", verdict.ground_truth_defect)
-        d_know.setdefault("encounters", 0)
-        d_know.setdefault("repairs_succeeded", 0)
-        d_know.setdefault("classifications_succeeded", 0)
-        clues = d_know.setdefault("known_code_clues", [])
-        repair_diffs = d_know.setdefault("verified_repair_diffs", [])
-        verified_repairs = d_know.setdefault("verified_repairs", {})
+        if d_know is not None:
+            d_know.setdefault("defect_type", verdict.ground_truth_defect)
+            d_know.setdefault("encounters", 0)
+            d_know.setdefault("repairs_succeeded", 0)
+            d_know.setdefault("classifications_succeeded", 0)
+            clues = d_know.setdefault("known_code_clues", [])
+            repair_diffs = d_know.setdefault("verified_repair_diffs", [])
+            verified_repairs = d_know.setdefault("verified_repairs", {})
 
-        d_know["encounters"] += 1
-        if verdict.defense_repaired_all_tests:
-            d_know["repairs_succeeded"] += 1
-            verified_repairs[problem.function_name] = defender_output.repaired_code
-            if reflexion.repair_diff and reflexion.repair_diff not in repair_diffs:
-                repair_diffs.append(reflexion.repair_diff)
-                d_know["verified_repair_diffs"] = repair_diffs[-8:]
+            d_know["encounters"] += 1
+            if verdict.defense_repaired_all_tests:
+                d_know["repairs_succeeded"] += 1
+                verified_repairs[problem.function_name] = defender_output.repaired_code
+                if reflexion.repair_diff and reflexion.repair_diff not in repair_diffs:
+                    repair_diffs.append(reflexion.repair_diff)
+                    d_know["verified_repair_diffs"] = repair_diffs[-8:]
 
-        if verdict.classification_correct:
-            d_know["classifications_succeeded"] += 1
+            if verdict.classification_correct:
+                d_know["classifications_succeeded"] += 1
 
-        if reflexion.defender_lesson not in clues:
-            clues.append(reflexion.defender_lesson)
-            d_know["known_code_clues"] = clues[-8:]
+            if reflexion.defender_lesson not in clues:
+                clues.append(reflexion.defender_lesson)
+                d_know["known_code_clues"] = clues[-8:]
 
-        self.defender_repair_knowledge[verdict.ground_truth_defect] = d_know
+            self.defender_repair_knowledge[verdict.ground_truth_defect] = d_know
 
         episode_payload = {
             "episode_id": episode_id,
@@ -377,7 +381,9 @@ class CogneeMemoryManager:
             "targeted_edge_case": attacker_output.targeted_edge_case,
             "attack_validity": verdict.attack_validity,
             "broken_tests": verdict.attacker_suite_result.failed_test_ids,
-            "predicted_defect_type": defender_output.predicted_defect_type,
+            "predicted_defect_type": (
+                None if defender_skipped else defender_output.predicted_defect_type
+            ),
             "classification_correct": verdict.classification_correct,
             "defense_repaired_all_tests": verdict.defense_repaired_all_tests,
             "winner": verdict.winner,
@@ -387,6 +393,7 @@ class CogneeMemoryManager:
             "repair_diff": reflexion.repair_diff,
             "attacker_lesson": reflexion.attacker_lesson,
             "defender_lesson": reflexion.defender_lesson,
+            "defender_skipped": defender_skipped,
             "attacker_feedback": verdict.attacker_feedback,
             "defender_feedback": verdict.defender_feedback,
             "memory_backend": self.active_backend,
@@ -425,18 +432,19 @@ class CogneeMemoryManager:
                 attacker_output.attack_strategy,
                 s_stats,
             )
-            self._stage_node(
-                conn,
-                repair_node_id,
-                "DefenderRepairKnowledge",
-                f"Repair rule for {verdict.ground_truth_defect}",
-                {
-                    "defect_type": d_know["defect_type"],
-                    "encounters": d_know["encounters"],
-                    "repairs_succeeded": d_know["repairs_succeeded"],
-                    "verified_repair_diffs": d_know.get("verified_repair_diffs", []),
-                },
-            )
+            if d_know is not None:
+                self._stage_node(
+                    conn,
+                    repair_node_id,
+                    "DefenderRepairKnowledge",
+                    f"Repair rule for {verdict.ground_truth_defect}",
+                    {
+                        "defect_type": d_know["defect_type"],
+                        "encounters": d_know["encounters"],
+                        "repairs_succeeded": d_know["repairs_succeeded"],
+                        "verified_repair_diffs": d_know.get("verified_repair_diffs", []),
+                    },
+                )
             for feat in reflexion.ast_features:
                 feat_node_id = f"ast:{feat}"
                 self._stage_node(conn, feat_node_id, "ASTPattern", feat, {"feature": feat})
@@ -458,14 +466,15 @@ class CogneeMemoryManager:
                 weight=1.0,
                 metadata={"attack_diff": reflexion.attack_diff},
             )
-            self._stage_edge(
-                conn,
-                repair_node_id,
-                defect_node_id,
-                "MITIGATES_DEFECT",
-                weight=verdict.defender_reward,
-                metadata={"repaired_all": verdict.defense_repaired_all_tests},
-            )
+            if not defender_skipped:
+                self._stage_edge(
+                    conn,
+                    repair_node_id,
+                    defect_node_id,
+                    "MITIGATES_DEFECT",
+                    weight=verdict.defender_reward,
+                    metadata={"repaired_all": verdict.defense_repaired_all_tests},
+                )
             conn.execute(
                 """
                 INSERT OR REPLACE INTO episodes (
@@ -492,8 +501,9 @@ class CogneeMemoryManager:
         self.attacker_in_context.append(reflexion.attacker_lesson)
         self.attacker_in_context = self.attacker_in_context[-self.in_context_window :]
 
-        self.defender_in_context.append(reflexion.defender_lesson)
-        self.defender_in_context = self.defender_in_context[-self.in_context_window :]
+        if not defender_skipped and reflexion.defender_lesson:
+            self.defender_in_context.append(reflexion.defender_lesson)
+            self.defender_in_context = self.defender_in_context[-self.in_context_window :]
 
         # 5. Batched ingestion into REAL Cognee SDK (`cognee.add` + single `cognee.cognify`)
         if self.active_backend == "cognee":
@@ -503,12 +513,15 @@ class CogneeMemoryManager:
                     f"Turn {turn_id} | Function `{problem.function_name}` | "
                     f"AST: {', '.join(reflexion.ast_features)}\n{reflexion.attacker_lesson}",
                 ),
-                (
-                    RealCogneeEngine.DEFENDER_DATASET,
-                    f"Turn {turn_id} | Function `{problem.function_name}` | "
-                    f"AST: {', '.join(reflexion.ast_features)}\n{reflexion.defender_lesson}",
-                ),
             ]
+            if not defender_skipped and reflexion.defender_lesson:
+                items.append(
+                    (
+                        RealCogneeEngine.DEFENDER_DATASET,
+                        f"Turn {turn_id} | Function `{problem.function_name}` | "
+                        f"AST: {', '.join(reflexion.ast_features)}\n{reflexion.defender_lesson}",
+                    )
+                )
             if self.cognee_engine.add_lessons(items):
                 self._pending_cognee_turns += 1
                 if self._pending_cognee_turns >= self.cognify_interval:
@@ -516,6 +529,8 @@ class CogneeMemoryManager:
 
         if self.auto_export:
             self.export_portable_bundle(self.bundle_path)
+        if defender_skipped:
+            return [episode_id, prob_node_id, defect_node_id, strat_node_id]
         return [episode_id, prob_node_id, defect_node_id, strat_node_id, repair_node_id]
 
     def close(self) -> None:
@@ -582,7 +597,7 @@ class CogneeMemoryManager:
                         ep.get("turn_id", 0),
                         ep.get("problem_id", ""),
                         ep.get("ground_truth_defect") or ep.get("injected_defect_type", "off_by_one_boundary"),
-                        ep.get("attack_validity", "valid_subtle_attack"),
+                        ep.get("attack_validity") or "unknown",
                         ep.get("winner", "draw"),
                         float(ep.get("attacker_reward", 0.0)),
                         float(ep.get("defender_reward", 0.0)),
@@ -624,23 +639,32 @@ class CogneeMemoryManager:
                 f"{ep.get('function_name', '')} {ep.get('attack_diff', '')} {ep.get('injected_defect_type', '')}"
             )
             score = 0.65 * _jaccard(query_features, ep_feats) + 0.35 * _jaccard(query_tokens, ep_tokens)
-            # Prioritize high-signal lessons: winning subtle attacks and severe mistakes to avoid
-            if ep.get("winner") == "attacker" and ep.get("attack_validity") == "valid_subtle_attack":
-                score += 0.25
-            elif ep.get("attack_validity") in ("invalid_over_broken_attack", "invalid_no_op_attack"):
-                score += 0.15
+            # Prioritize concrete diffs that satisfied the 1-2 test rule; winning ones most of all.
+            # Invalid attacks get NO bonus: most turns are invalid, and boosting them flooded
+            # the top-k with "FAILED ATTACK" lessons instead of working mutation examples.
+            if ep.get("attack_validity") == "valid_subtle_attack":
+                score += 0.25 if ep.get("winner") == "attacker" else 0.15
             if ep.get("problem_id") == problem.problem_id:
                 score += 0.20
             scored_eps.append((score, ep))
 
         scored_eps.sort(key=lambda x: x[0], reverse=True)
-        for _, ep in scored_eps[:k]:
+        invalid_slots = 1  # keep at most one "mistake to avoid" lesson among the top-k
+        picked = 0
+        for _, ep in scored_eps:
+            if picked >= k:
+                break
+            if ep.get("attack_validity") != "valid_subtle_attack":
+                if invalid_slots <= 0:
+                    continue
+                invalid_slots -= 1
             lesson = ep.get("attacker_lesson") or (
                 f"[Episode {ep['episode_id']}] `{ep['function_name']}` ({ep['injected_defect_type']}): "
-                f"validity={ep['attack_validity']}, winner={ep['winner']}."
+                f"validity={ep.get('attack_validity', 'unknown')}, winner={ep.get('winner', 'unknown')}."
             )
             if lesson not in memories:
                 memories.append(lesson)
+                picked += 1
 
         # 3. Most recent turn reflexion for fast short-term adaptation
         for ic in self.attacker_in_context[-2:]:
@@ -680,6 +704,12 @@ class CogneeMemoryManager:
         # 2. Rank past Defender lessons by AST structural similarity + prioritize verified repair diffs
         scored_eps: list[tuple[float, dict[str, Any]]] = []
         for ep in self.episodes:
+            # Defender only learns from turns it actually played against a valid 1-2 test attack.
+            # This also filters legacy no-op / over-broken episodes recorded before the referee gate.
+            if ep.get("defender_skipped") or ep.get("attack_validity") != "valid_subtle_attack":
+                continue
+            if not ep.get("defender_lesson"):
+                continue
             ep_feats = set(ep.get("ast_features", []))
             ep_tokens = _tokenize(
                 f"{ep.get('function_name', '')} {ep.get('repair_diff', '')} {ep.get('injected_defect_type', '')}"
@@ -687,24 +717,62 @@ class CogneeMemoryManager:
             score = 0.65 * _jaccard(code_features, ep_feats) + 0.35 * _jaccard(code_tokens, ep_tokens)
             if ep.get("defense_repaired_all_tests"):
                 score += 0.25  # Prefer verified working repair diffs as few-shot examples
-            if ep.get("problem_id") == problem.problem_id:
-                score += 0.20
+            # No same-problem bonus: held-out exam problems never match an Arena problem_id,
+            # so the bonus only made Arena retrieval differ from exam retrieval.
             scored_eps.append((score, ep))
 
         scored_eps.sort(key=lambda x: x[0], reverse=True)
         for _, ep in scored_eps[:k]:
-            lesson = ep.get("defender_lesson") or (
-                f"[Episode {ep['episode_id']}] `{ep['function_name']}` defect='{ep['injected_defect_type']}'."
-            )
+            lesson = ep["defender_lesson"]  # guaranteed non-empty by the filter above
             if lesson not in memories:
                 memories.append(lesson)
 
-        # 3. Most recent reflexion lessons
-        for ic in self.defender_in_context[-2:]:
+        # 3. Most recent reflexion lessons (only from Defender turns against valid attacks)
+        for ic in self._filter_defender_in_context(self.defender_in_context)[-2:]:
             if ic not in memories:
                 memories.append(ic)
 
         return memories[: k + 2]
+
+    @staticmethod
+    def _is_valid_defender_episode(ep: dict[str, Any]) -> bool:
+        return (
+            not ep.get("defender_skipped")
+            and ep.get("attack_validity") == "valid_subtle_attack"
+            and bool(ep.get("defender_lesson"))
+        )
+
+    def _filter_defender_in_context(self, lessons: list[str]) -> list[str]:
+        """Drop in-context Defender lessons that came from rejected / invalid-attack turns.
+
+        Lessons tied to a known episode are kept only if that episode was a valid 1-2 test
+        attack the Defender actually played. Lessons with no matching episode (e.g. a bundle
+        exported without episodes) are dropped if they are legacy clean-code lessons.
+        """
+        valid_lessons: set[str] = set()
+        invalid_lessons: set[str] = set()
+        for ep in self.episodes:
+            lesson = ep.get("defender_lesson")
+            if not lesson:
+                continue
+            if self._is_valid_defender_episode(ep):
+                valid_lessons.add(lesson)
+            else:
+                invalid_lessons.add(lesson)
+
+        kept: list[str] = []
+        for lesson in lessons:
+            if not lesson:
+                continue
+            if lesson in valid_lessons:
+                kept.append(lesson)
+                continue
+            if lesson in invalid_lessons:
+                continue
+            if "Defect: clean]" in lesson or "Actual Defect: clean]" in lesson:
+                continue
+            kept.append(lesson)
+        return kept
 
     def get_experience_level(self) -> int:
         """Return total number of recorded episodes or learned knowledge encounters."""
@@ -917,13 +985,27 @@ class CogneeMemoryManager:
                     self.defender_in_context.append(ic)
             self.defender_in_context = self.defender_in_context[-self.in_context_window :]
 
+        # Legacy schemas may lack `attack_validity`: backfill one explicit value so SQLite and
+        # retrieval agree (an unknown-validity episode is never used as a Defender lesson).
+        for ep in self.episodes:
+            if not ep.get("attack_validity"):
+                ep["attack_validity"] = "unknown"
+
+        # Legacy bundles (pre referee gate) carry Defender lessons from no-op / invalid turns
+        self.defender_in_context = self._filter_defender_in_context(self.defender_in_context)
+
+        if mode != "replace":
             # Re-ingest newly merged lessons into real Cognee if active
             if self.active_backend == "cognee" and newly_merged_eps:
                 staged_items: list[tuple[str, str]] = []
                 for ep in newly_merged_eps:
                     if ep.get("attacker_lesson"):
                         staged_items.append((RealCogneeEngine.ATTACKER_DATASET, ep["attacker_lesson"]))
-                    if ep.get("defender_lesson"):
+                    if (
+                        ep.get("defender_lesson")
+                        and not ep.get("defender_skipped")
+                        and ep.get("attack_validity") == "valid_subtle_attack"
+                    ):
                         staged_items.append((RealCogneeEngine.DEFENDER_DATASET, ep["defender_lesson"]))
                 if staged_items and self.cognee_engine.add_lessons(staged_items):
                     self._pending_cognee_turns += len(newly_merged_eps)
