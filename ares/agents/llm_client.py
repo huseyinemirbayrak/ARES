@@ -192,17 +192,19 @@ class LocalLLMClient:
                     self.model_name = chosen
                     self._server_reachable = True
                     return True
-                # In auto mode, fall through to probe OpenAI-compatible `/v1/models` if Ollama `/api/tags` wasn't 200
-                if self.mode == "auto":
-                    alt = httpx.get(
-                        self._openai_url("models"),
-                        headers=self._auth_headers(),
-                        timeout=2.0,
-                    )
-                    if alt.status_code == 200:
-                        self.provider = "openai_compatible"
-                        self._server_reachable = True
-                        return True
+                    if self.mode == "auto":
+                        alt = httpx.get(
+                            self._openai_url("models"),
+                            headers=self._auth_headers(),
+                            timeout=2.0,
+                        )
+                        if alt.status_code == 200:
+                            self.provider = "openai_compatible"
+                            self._server_reachable = True
+                            return True
+                    self.last_error = f"Ollama endpoint returned HTTP {resp.status_code}"
+                    self._server_reachable = False
+                    return False
             else:
                 resp = httpx.get(
                     self._openai_url("models"),
@@ -231,7 +233,10 @@ class LocalLLMClient:
 
         try:
             if self.provider == "ollama":
-                payload = {
+                est_code_tokens = max(256, len(user_prompt) // 4)
+                max_out_tokens = min(1792, max(768, est_code_tokens + 350))
+                # Keep num_ctx constant across calls so Ollama never unloads/reloads the model in VRAM!
+                payload: dict[str, Any] = {
                     "model": self.model_name,
                     "messages": [
                         {"role": "system", "content": system_prompt},
@@ -242,13 +247,32 @@ class LocalLLMClient:
                     "options": {
                         "temperature": self.temperature,
                         "num_ctx": self.num_ctx,
+                        "num_predict": max_out_tokens,
                     },
                 }
-                resp = httpx.post(
-                    f"{self.base_url}/api/chat",
-                    json=payload,
-                    timeout=self.timeout_seconds,
-                )
+                # Disable chain-of-thought token overhead on Qwen3 hybrid models in strict JSON mode
+                base_model = self.model_name.rsplit("/", 1)[-1].lower()
+                if base_model.startswith("qwen3"):
+                    payload["think"] = False
+                resp = None
+                for net_try in range(3):
+                    try:
+                        resp = httpx.post(
+                            f"{self.base_url}/api/chat",
+                            json=payload,
+                            timeout=self.timeout_seconds,
+                        )
+                        if resp.status_code >= 500 and net_try < 2:
+                            import time
+                            time.sleep(3.0 * (net_try + 1))
+                            continue
+                        break
+                    except (httpx.ConnectError, httpx.ReadError, httpx.RemoteProtocolError):
+                        if net_try == 2:
+                            raise
+                        import time
+                        time.sleep(4.0 * (net_try + 1))
+                assert resp is not None
                 resp.raise_for_status()
                 content = resp.json().get("message", {}).get("content", "")
                 self.last_error = None
