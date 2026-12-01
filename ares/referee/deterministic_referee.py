@@ -13,8 +13,9 @@ import json
 import math
 import os
 import subprocess
-import sys
 from typing import Any, Literal
+
+from ares.referee.docker_executor import resolve_backend, run_python
 
 from ares.models import (
     AttackerOutput,
@@ -94,7 +95,7 @@ def _strict_equal(a: Any, b: Any) -> bool:
 _SINGLE_RESULT_MARKER = "__ARES_SINGLE_RESULT__"
 
 _SUBPROCESS_RUNNER = """
-import inspect, json, math, sys
+import inspect, json, math, sys, os
 
 def _normalize(val):
     if inspect.isgenerator(val):
@@ -115,15 +116,25 @@ def _normalize(val):
 
 payload = json.loads(sys.stdin.read())
 env = {"math": math}
+# Discard artifact stdout/stderr so ordinary debug output cannot flood host capture.
+result_fd = os.dup(1)
+null_fd = os.open(os.devnull, os.O_WRONLY)
+os.dup2(null_fd, 1)
+os.dup2(null_fd, 2)
+os.close(null_fd)
 try:
     exec(compile(payload["code"], "<ares_artifact>", "exec"), env, env)
     setup_code = payload.get("setup_code") or ""
     if setup_code:
         exec(compile(setup_code, "<ares_test_setup>", "exec"), env, env)
     actual = eval(compile(payload["call_expr"], "<ares_test_call>", "eval"), env, env)
-    print("\\n__ARES_SINGLE_RESULT__" + json.dumps({"ok": True, "actual": _normalize(actual)}, default=repr))
+    result = {"ok": True, "actual": _normalize(actual)}
 except Exception as exc:
-    print("\\n__ARES_SINGLE_RESULT__" + json.dumps({"ok": False, "error": f"{type(exc).__name__}: {exc}"}))
+    result = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
+encoded = json.dumps(result, default=repr)
+if len(encoded) > 1024 * 1024:
+    encoded = json.dumps({"ok": False, "error": "ResultTooLarge (> 1 MiB)"})
+os.write(result_fd, ("\\n__ARES_SINGLE_RESULT__" + encoded + "\\n").encode("utf-8"))
 """
 
 
@@ -207,99 +218,13 @@ def _check_code_safety(tree: ast.AST) -> str | None:
     return None
 
 
-_SUBPROCESS_BATCH_RUNNER = """
-import inspect, json, math, sys
-
-def _normalize(val):
-    if inspect.isgenerator(val):
-        return [_normalize(v) for v in val]
-    if isinstance(val, set):
-        return sorted((_normalize(v) for v in val), key=repr)
-    if isinstance(val, (tuple, list)):
-        return [_normalize(v) for v in val]
-    if isinstance(val, dict):
-        return {str(k): _normalize(v) for k, v in val.items()}
-    if isinstance(val, float):
-        if math.isnan(val):
-            return val
-        if math.isinf(val):
-            return "INF" if val > 0 else "-INF"
-        return round(val, 6)
-    return val
-
-payload = json.loads(sys.stdin.read())
-code_obj = compile(payload["code"], "<ares_artifact>", "exec")
-compiled_setups = {}
-results = []
-setup_codes = payload.get("setup_codes") or [""] * len(payload["call_exprs"])
-for call_expr, setup_code in zip(payload["call_exprs"], setup_codes):
-    env = {"math": math}
-    try:
-        exec(code_obj, env, env)
-        if setup_code:
-            setup_obj = compiled_setups.get(setup_code)
-            if setup_obj is None:
-                setup_obj = compile(setup_code, "<ares_test_setup>", "exec")
-                compiled_setups[setup_code] = setup_obj
-            exec(setup_obj, env, env)
-        actual = eval(compile(call_expr, "<ares_test_call>", "eval"), env, env)
-        results.append({"ok": True, "actual": _normalize(actual)})
-    except Exception as exc:
-        results.append({"ok": False, "error": f"{type(exc).__name__}: {exc}"})
-print("\\n__ARES_BATCH_RESULT__" + json.dumps(results, default=repr))
-"""
-
-
 def _run_suite_batch_isolated(
     code: str,
     call_exprs: list[str],
     timeout_seconds: float,
     setup_codes: list[str] | None = None,
 ) -> list[tuple[bool, Any, str | None]] | None:
-    """Fast-path: run all test cases for a suite inside 1 isolated subprocess (~5x faster).
-
-    Returns None on TimeoutExpired or runner failure so caller falls back to per-test isolation.
-    """
-    payload = json.dumps(
-        {
-            "code": code,
-            "call_exprs": call_exprs,
-            "setup_codes": setup_codes or [""] * len(call_exprs),
-        }
-    )
-    batch_timeout = min(max(timeout_seconds * 2.0, timeout_seconds + 1.5), 10.0)
-    try:
-        proc = subprocess.run(
-            [sys.executable, "-c", _SUBPROCESS_BATCH_RUNNER],
-            input=payload,
-            text=True,
-            capture_output=True,
-            timeout=batch_timeout,
-            env=_safe_subprocess_env(),
-            check=False,
-        )
-    except subprocess.TimeoutExpired:
-        return None
-
-    if proc.returncode != 0:
-        return None
-
-    marker = "__ARES_BATCH_RESULT__"
-    for line in reversed(proc.stdout.splitlines()):
-        if line.startswith(marker):
-            try:
-                raw_list = json.loads(line[len(marker) :])
-                if isinstance(raw_list, list) and len(raw_list) == len(call_exprs):
-                    return [
-                        (
-                            bool(item.get("ok")),
-                            item.get("actual"),
-                            item.get("error"),
-                        )
-                        for item in raw_list
-                    ]
-            except json.JSONDecodeError:
-                return None
+    # Compatibility hook: batching is disabled to enforce fresh containers and per-test deadlines.
     return None
 
 
@@ -309,7 +234,7 @@ def _run_single_test_in_ns(
     timeout_seconds: float = 3.0,
     setup_code: str = "",
 ) -> Any:
-    """Execute code definition and evaluate call_expr in an isolated subprocess."""
+    """Execute code definition and call_expr in Docker (never host Python)."""
     ok, actual, err_msg, _ = _run_single_test_isolated(
         code, call_expr, timeout_seconds, setup_code=setup_code
     )
@@ -323,23 +248,19 @@ def _run_single_test_isolated(
     call_expr: str,
     timeout_seconds: float,
     setup_code: str = "",
+    execution_backend: str | None = None,
 ) -> tuple[bool, Any, str | None, bool]:
-    """Execute code + call_expr in an isolated subprocess that is killed on timeout."""
+    """Execute code + setup + call_expr in Docker with a per-test deadline."""
     payload = json.dumps(
         {"code": code, "call_expr": call_expr, "setup_code": setup_code}
     )
     try:
-        proc = subprocess.run(
-            [sys.executable, "-c", _SUBPROCESS_RUNNER],
-            input=payload,
-            text=True,
-            capture_output=True,
-            timeout=timeout_seconds,
-            env=_safe_subprocess_env(),
-            check=False,
-        )
+        proc = run_python(_SUBPROCESS_RUNNER, payload, timeout_seconds, execution_backend)
     except subprocess.TimeoutExpired:
         return False, None, f"TimeoutExceeded (> {timeout_seconds}s)", True
+
+    if proc.returncode == 124:
+        return False, None, f'TimeoutExceeded (> {timeout_seconds}s)', True
 
     stdout = proc.stdout
     if proc.returncode != 0 or not stdout.strip():
@@ -388,7 +309,9 @@ class DeterministicReferee:
         timeout_seconds: float = 3.0,
         elo_k_factor: float = 32.0,
         rewards: dict[str, float] | None = None,
+        execution_backend: str | None = None,
     ) -> None:
+        self.execution_backend = resolve_backend(execution_backend)
         self.min_broken_tests = min_broken_tests
         self.max_broken_tests = max_broken_tests
         self.timeout_seconds = timeout_seconds
@@ -398,6 +321,11 @@ class DeterministicReferee:
             for k, v in rewards.items():
                 if k in self.rewards:
                     self.rewards[k] = float(v)
+
+    def trace_failing_test(self, code: str, test: UnitTestCase) -> dict:
+        """Diagnostic evidence only; scoring always uses uninstrumented test execution."""
+        from ares.referee.execution_trace import trace_test
+        return trace_test(code, test, self.timeout_seconds, self.execution_backend)
 
     def execute_test_suite(
         self, code: str, test_cases: list[UnitTestCase]
@@ -438,26 +366,12 @@ class DeterministicReferee:
         details: list[SingleTestExecution] = []
         any_timeout = False
 
-        # Fast-path: 1 subprocess for the entire suite (~5x faster on Windows);
-        # falls back to per-test isolated subprocesses if any test hangs/crashes.
-        batch_results = _run_suite_batch_isolated(
-            code,
-            [tc.call_expr for tc in test_cases],
-            self.timeout_seconds,
-            setup_codes=[tc.setup_code for tc in test_cases],
-        )
-
-        for idx, tc in enumerate(test_cases):
-            if batch_results is not None:
-                ok, actual, exec_err = batch_results[idx]
-                timed_out = False
-            else:
-                ok, actual, exec_err, timed_out = _run_single_test_isolated(
-                    code,
-                    tc.call_expr,
-                    self.timeout_seconds,
-                    setup_code=tc.setup_code,
-                )
+        # Every artifact and its setup/call execute only inside a fresh Docker container.
+        for tc in test_cases:
+            ok, actual, exec_err, timed_out = _run_single_test_isolated(
+                code, tc.call_expr, self.timeout_seconds,
+                setup_code=tc.setup_code, execution_backend=self.execution_backend,
+            )
             if timed_out:
                 any_timeout = True
                 passed = False
@@ -504,6 +418,19 @@ class DeterministicReferee:
             test_details=details,
             syntax_or_runtime_error="TimeoutExceeded" if any_timeout else None,
         )
+
+    def validate_attack_candidate(self, problem, code):
+        """Independent bounded-protocol integrity check plus unchanged 1-2/5 gate."""
+        from ares.agents.candidate_generation import integrity
+        if len(problem.test_cases) != 5:
+            raise ValueError("Exactly five deterministic tests required")
+        if (self.min_broken_tests, self.max_broken_tests) != (1, 2):
+            raise ValueError("Bounded candidate protocol requires the unchanged 1-2/5 gate")
+        valid, reason = integrity(problem, code)
+        if not valid:
+            return False, reason, SuiteExecutionResult(syntax_valid=False, total_tests=5,
+                passed_count=0, failed_count=5, syntax_or_runtime_error="IntegrityViolation: " + reason)
+        return self.verify_bug_mutation(problem.clean_code, code, problem.test_cases)
 
     def verify_bug_mutation(
         self,
@@ -658,15 +585,15 @@ class DeterministicReferee:
         attacker_output: AttackerOutput,
         defender_output: DefenderOutput,
         attacker_suite: SuiteExecutionResult | None = None,
+        defender_suite: SuiteExecutionResult | None = None,
     ) -> RefereeVerdict:
         """Score a single Attacker vs. Defender interaction deterministically."""
         if attacker_suite is None:
             attacker_suite = self.execute_test_suite(
                 attacker_output.mutated_code, problem.test_cases
             )
-        defender_suite = self.execute_test_suite(
-            defender_output.repaired_code, problem.test_cases
-        )
+        if defender_suite is None:
+            defender_suite = self.execute_test_suite(defender_output.repaired_code, problem.test_cases)
 
         # 1. Classify Attack Validity based on the 1-2 broken test rule
         broken = attacker_suite.failed_count

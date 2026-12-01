@@ -54,6 +54,11 @@ def normalize_defect_category(
     return default
 
 
+def canonical_prediction(raw: Any) -> str:
+    """Evaluation labels are canonical model claims, never guessed from unknown text."""
+    return raw if isinstance(raw, str) and raw in VALID_DEFECT_CATEGORIES else "unknown"
+
+
 def safe_int(val: Any, default: int = 1) -> int:
     """Safely parse an integer from LLM JSON output (e.g., 'line 4' -> 4)."""
     if isinstance(val, bool):
@@ -226,19 +231,25 @@ class AttackerOutput(BaseModel):
     # True when the LLM produced NO usable output (HTTP/transport error, empty or unparseable
     # JSON). Such turns are infrastructure failures, not Attacker decisions.
     llm_no_output: bool = False
+    candidate_attempts: list[dict[str, Any]] = Field(default_factory=list)
+    candidate_generation: dict[str, Any] = Field(default_factory=dict)
 
 
 class DefenderOutput(BaseModel):
     """Structured artifact emitted by the Defender Agent."""
 
     is_defective: bool
-    predicted_defect_type: DefectCategory
+    predicted_defect_type: DefectCategory | Literal["unknown"]
+    raw_predicted_defect_type: Any = None
+    classification_protocol: str = "canonical-or-unknown-v1"
     defect_location_line: int = 1
     diagnosis: str
     defense_strategy: str
     repaired_code: str
     used_llm: bool = False
     skipped: bool = False
+    repair_attempts: list[dict[str, Any]] = Field(default_factory=list)
+    repair_protocol: dict[str, Any] = Field(default_factory=dict)
 
 
 class SingleTestExecution(BaseModel):
@@ -284,7 +295,7 @@ class RefereeVerdict(BaseModel):
     ground_truth_defect: DefectCategory
     ground_truth_source: Literal["curated", "ast_diff", "attacker_claim"] = "attacker_claim"
     # None when the Defender was skipped (referee gate rejection)
-    defender_predicted_defect: DefectCategory | None
+    defender_predicted_defect: DefectCategory | Literal["unknown"] | None
     classification_correct: bool
     defense_repaired_all_tests: bool
     # "rejected": the referee gate rejected the attack before the Defender turn
@@ -312,6 +323,10 @@ class TurnRecord(BaseModel):
     attacker_elo_after: float
     defender_elo_after: float
     cognee_memory_ids: list[str] = Field(default_factory=list)
+    runtime_seconds: float | None = None
+    attacker_retrieved_memory_ids: list[str] = Field(default_factory=list)
+    defender_retrieved_memory_ids: list[str] = Field(default_factory=list)
+    repair_evaluation: dict[str, Any] = Field(default_factory=dict)
 
 
 class ExamResult(BaseModel):
@@ -365,6 +380,7 @@ class ARESGraphState(TypedDict, total=False):
     attacker_output: dict[str, Any]
     attacker_suite_result: dict[str, Any]
     defender_output: dict[str, Any]
+    defender_suite_result: dict[str, Any] | None
     verdict: dict[str, Any]
     reflexion: dict[str, Any]
     attacker_elo: float

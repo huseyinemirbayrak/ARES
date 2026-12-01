@@ -18,6 +18,7 @@ Key Scientific Integrity Guarantees:
 from __future__ import annotations
 
 import contextlib
+import copy
 import hashlib
 import json
 import logging
@@ -140,6 +141,8 @@ class CogneeMemoryManager:
         self.nodes: dict[str, dict[str, Any]] = {}
         self.edges: list[dict[str, Any]] = []
         self.episodes: list[dict[str, Any]] = []
+        self.attacker_candidate_lessons: list[dict[str, Any]] = []
+        self.defender_repair_lessons: list[dict[str, Any]] = []
 
         self.attacker_strategy_stats: dict[str, dict[str, Any]] = {}
         self.defender_repair_knowledge: dict[str, dict[str, Any]] = {}
@@ -537,6 +540,18 @@ class CogneeMemoryManager:
         """Cleanly release background Cognee resources."""
         self.cognee_engine.close()
 
+    def restore_checkpoint_snapshot(self, snapshot: dict[str, Any]) -> None:
+        """Restore authoritative local state, ignoring newer incomplete-turn writes."""
+        if self.active_backend != "local_graph" or snapshot.get("active_backend") != "local_graph":
+            raise ValueError("Checkpoint restoration requires local_graph")
+        for key in ("nodes", "edges", "episodes", "attacker_strategy_stats", "defender_repair_knowledge",
+                    "attacker_in_context", "defender_in_context"):
+            setattr(self, key, copy.deepcopy(snapshot[key]))
+        self.attacker_candidate_lessons = copy.deepcopy(snapshot.get("attacker_candidate_lessons", []))
+        self.defender_repair_lessons = copy.deepcopy(snapshot.get("defender_repair_lessons", []))
+        self._sync_sqlite_from_memory()
+        self.export_portable_bundle()
+
     def flush_cognee(self) -> bool:
         """Cognify any staged Cognee lessons in a single batched pass (e.g. before exams or end of run)."""
         if self.active_backend != "cognee" or self._pending_cognee_turns <= 0:
@@ -607,6 +622,30 @@ class CogneeMemoryManager:
                 )
             conn.commit()
 
+    def record_candidate_feedback(self, problem, attempts, turn_id):
+        """Private Attacker namespace; never ingested into Defender retrieval/lessons."""
+        from ares.orchestrator.checkpoint import fingerprint
+        for attempt in attempts:
+            text = (f"[ATTACKER {'ACCEPTED' if attempt['status']=='accepted' else 'NEGATIVE'} CANDIDATE] "
+                    f"function={problem.function_name}; strategy={attempt.get('strategy','invalid selection')}; "
+                    f"observed_failures={attempt.get('observed_failures')}/5; reason={attempt.get('reason')}. "
+                    f"Edit: {attempt.get('mutated_code','no code generated')}")
+            self.attacker_candidate_lessons.append({"lesson_id": "lesson:"+fingerprint(text),
+                "turn_id": turn_id, "problem_id": problem.problem_id, "function_name": problem.function_name,
+                "ast_features": extract_ast_features(problem.clean_code),
+                "accepted": attempt["status"] == "accepted", "text": text})
+
+    def record_repair_feedback(self,problem,proposals,turn_id):
+        from ares.orchestrator.checkpoint import fingerprint
+        for proposal in proposals:
+            success=proposal["status"]=="accepted"
+            text=(f"[DEFENDER {'VERIFIED REPAIR' if success else 'FAILED REPAIR'}] "
+                f"Own diagnosis={proposal.get('diagnosis')}; outcome={proposal['status']}; "
+                f"own patch={proposal.get('repaired_code','[no patch]')}; feedback={proposal.get('feedback')}")
+            self.defender_repair_lessons.append({"lesson_id":"lesson:"+fingerprint(text),"turn_id":turn_id,
+                "problem_id":problem.problem_id,"function_name":problem.function_name,
+                "ast_features":extract_ast_features(problem.clean_code),"successful":success,"text":text})
+
     def retrieve_attacker_memories(
         self, problem: CodeProblem, top_k: int | None = None
     ) -> list[str]:
@@ -671,7 +710,12 @@ class CogneeMemoryManager:
             if ic not in memories:
                 memories.append(ic)
 
-        return memories[: k + 2]
+        private = sorted(self.attacker_candidate_lessons,
+            key=lambda x: (x["accepted"], 2 * (x["function_name"] == problem.function_name) +
+                           _jaccard(query_features, set(x.get("ast_features", [])))), reverse=True)
+        positives = [x["text"] for x in private if x["accepted"]][:k]
+        negatives = [x["text"] for x in private if not x["accepted"]][:1]
+        return list(dict.fromkeys(positives + negatives + memories))[: k + 2]
 
     def retrieve_defender_memories(
         self,
@@ -732,7 +776,11 @@ class CogneeMemoryManager:
             if ic not in memories:
                 memories.append(ic)
 
-        return memories[: k + 2]
+        private=sorted(self.defender_repair_lessons,key=lambda x:(x["successful"],
+            _jaccard(code_features,set(x.get("ast_features",[])))),reverse=True)
+        lessons=[x["text"] for x in private if x["successful"]][:k]
+        lessons += [x["text"] for x in private if not x["successful"]][:1]
+        return list(dict.fromkeys(lessons+memories))[:k+2]
 
     @staticmethod
     def _is_valid_defender_episode(ep: dict[str, Any]) -> bool:
@@ -795,7 +843,7 @@ class CogneeMemoryManager:
         att_ic = self.attacker_in_context if role in ("both", "attacker") else []
         def_ic = self.defender_in_context if role in ("both", "defender") else []
 
-        return {
+        bundle = {
             "schema_version": "ares-memory-portable-3.0",
             "active_backend": self.active_backend,
             "backend_status_reason": self.backend_status_reason,
@@ -818,7 +866,26 @@ class CogneeMemoryManager:
             "attacker_in_context": att_ic,
             "defender_in_context": def_ic,
             "episodes": self.episodes,
+            "attacker_candidate_lessons": self.attacker_candidate_lessons if role in ("both", "attacker") else [],
+            "defender_repair_lessons": self.defender_repair_lessons if role in ("both", "defender") else [],
         }
+        if role == "defender":
+            # A Defender export is not a dump of the shared audit graph. Strip all
+            # Attacker intent/feedback/strategy fields, retaining only own repair lessons.
+            keys = {"episode_id", "turn_id", "problem_id", "function_name", "ast_features", "attack_validity",
+                    "defender_skipped", "defender_lesson", "repair_diff", "predicted_defect_type",
+                    "defense_repaired_all_tests", "classification_correct", "created_at"}
+            bundle["episodes"] = [{k:v for k,v in ep.items() if k in keys} for ep in self.episodes
+                                  if self._is_valid_defender_episode(ep)]
+            bundle["nodes"], bundle["edges"] = {}, []
+            bundle["summary"].update(total_nodes=0, total_edges=0, total_episodes=len(bundle["episodes"]))
+        if role == "attacker":
+            keys={"episode_id","turn_id","problem_id","function_name","ast_features","attack_validity",
+                  "attacker_lesson","attack_diff","attack_strategy","injected_defect_type","broken_tests","winner"}
+            bundle["episodes"]=[{k:v for k,v in ep.items() if k in keys} for ep in self.episodes]
+            bundle["nodes"],bundle["edges"]={},[]
+            bundle["summary"].update(total_nodes=0,total_edges=0)
+        return bundle
 
     def export_portable_bundle(
         self,
@@ -839,10 +906,10 @@ class CogneeMemoryManager:
                 )
                 jsonl_file = tmp_root / "episodes.jsonl"
                 with jsonl_file.open("w", encoding="utf-8") as f:
-                    for ep in self.episodes:
+                    for ep in bundle["episodes"]:
                         f.write(json.dumps(ep, ensure_ascii=False) + "\n")
 
-                if self.sqlite_path.exists():
+                if role == "both" and self.sqlite_path.exists():
                     shutil.copy2(self.sqlite_path, tmp_root / self.sqlite_path.name)
 
                 with zipfile.ZipFile(out_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
@@ -851,7 +918,7 @@ class CogneeMemoryManager:
                     # Also package real Cognee system/data directories if they exist
                     for sub_name in ("cognee_system", "cognee_data"):
                         sub_dir = self.store_dir / sub_name
-                        if sub_dir.exists():
+                        if role == "both" and sub_dir.exists():
                             for fp in sub_dir.rglob("*"):
                                 if fp.is_file():
                                     zf.write(fp, arcname=fp.relative_to(self.store_dir).as_posix())
@@ -925,6 +992,8 @@ class CogneeMemoryManager:
             normalized_def_know[dtype] = dk
 
         if mode == "replace":
+            self.attacker_candidate_lessons = bundle.get("attacker_candidate_lessons", [])
+            self.defender_repair_lessons = bundle.get("defender_repair_lessons", [])
             self.nodes = bundle.get("nodes", {})
             self.edges = bundle.get("edges", [])
             self.attacker_strategy_stats = bundle.get("attacker_strategy_stats", {})
@@ -933,6 +1002,10 @@ class CogneeMemoryManager:
             self.defender_in_context = bundle.get("defender_in_context", [])
             self.episodes = bundle.get("episodes", [])
         else:
+            known = {x["lesson_id"] for x in self.attacker_candidate_lessons}
+            self.attacker_candidate_lessons.extend(x for x in bundle.get("attacker_candidate_lessons", []) if x["lesson_id"] not in known)
+            repair_ids={x["lesson_id"] for x in self.defender_repair_lessons}
+            self.defender_repair_lessons.extend(x for x in bundle.get("defender_repair_lessons",[]) if x["lesson_id"] not in repair_ids)
             for nid, nval in bundle.get("nodes", {}).items():
                 self.nodes[nid] = nval
             existing_edge_ids = {e["edge_id"] for e in self.edges}

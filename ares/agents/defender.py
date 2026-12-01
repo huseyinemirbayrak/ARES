@@ -19,7 +19,7 @@ from ares.models import (
     DefenderOutput,
     StructuredPromptConfig,
     SuiteExecutionResult,
-    normalize_defect_category,
+    canonical_prediction,
     safe_bool,
     safe_int,
 )
@@ -39,6 +39,8 @@ class DefenderAgent:
         strict_llm: bool = False,
         max_static_retries: int = 1,
         hide_test_results: bool = False,
+        repair_budget: int = 3,
+        repair_patch_mode: str = "auto",
     ) -> None:
         self.prompt_config: StructuredPromptConfig = load_prompt_config(prompt_path)
         self.llm_client = llm_client or LocalLLMClient(temperature=0.2)
@@ -46,6 +48,10 @@ class DefenderAgent:
         self.strict_llm = strict_llm
         self.max_static_retries = max_static_retries
         self.hide_test_results = hide_test_results
+        self.repair_budget = repair_budget
+        if repair_patch_mode not in ("auto", "structured", "legacy_full_function"):
+            raise ValueError("Invalid Defender repair patch mode")
+        self.repair_patch_mode = repair_patch_mode
         self._sandbox_checker = DeterministicReferee(min_broken_tests=1, max_broken_tests=2)
 
     def build_prompts(
@@ -176,15 +182,7 @@ class DefenderAgent:
                             if raw_is_defective is not None
                             else None
                         )
-                        default_cat = (
-                            "clean"
-                            if parsed_is_defective is False
-                            else "off_by_one_boundary"
-                        )
-                        defect_cat = normalize_defect_category(
-                            llm_json.get("predicted_defect_type"),
-                            default=default_cat,
-                        )
+                        defect_cat = canonical_prediction(llm_json.get("predicted_defect_type"))
                         final_is_defective = (
                             parsed_is_defective
                             if parsed_is_defective is not None
@@ -195,6 +193,7 @@ class DefenderAgent:
                         return DefenderOutput(
                             is_defective=final_is_defective,
                             predicted_defect_type=defect_cat,
+                            raw_predicted_defect_type=llm_json.get("predicted_defect_type"),
                             defect_location_line=safe_int(
                                 llm_json.get("defect_location_line"), default=3
                             ),
@@ -285,10 +284,7 @@ class DefenderAgent:
                 if raw_is_defective is not None
                 else None
             )
-            default_cat = "clean" if parsed_is_defective is False else "off_by_one_boundary"
-            claimed_cat = normalize_defect_category(
-                payload.get("predicted_defect_type"), default=default_cat
-            )
+            claimed_cat = canonical_prediction(payload.get("predicted_defect_type"))
             claimed_defective = (
                 parsed_is_defective
                 if parsed_is_defective is not None
@@ -303,6 +299,10 @@ class DefenderAgent:
         if attacker_suite.failed_count > 0 and _ast_equal(code, mutated_code):
             return False, "repaired_code is identical to defective mutated_code while tests are failing"
         return True, "ok"
+
+    def repair_candidates(self, problem, mutated_code, attacker_suite, referee, memories, budget=3, on_proposal=None):
+        from ares.agents.repair_generation import generate
+        return generate(self, problem, mutated_code, attacker_suite, referee, memories, budget, on_proposal)
 
     def _validate_llm_defense(
         self, payload: dict[str, Any], problem: CodeProblem

@@ -36,6 +36,7 @@ class AttackerAgent:
         strict_llm: bool = False,
         max_static_retries: int = 1,
         hide_test_results: bool = False,
+        candidate_budget: int = 3,
     ) -> None:
         self.prompt_config: StructuredPromptConfig = load_prompt_config(prompt_path)
         self.llm_client = llm_client or LocalLLMClient(temperature=0.7)
@@ -43,6 +44,7 @@ class AttackerAgent:
         self.strict_llm = strict_llm
         self.max_static_retries = max_static_retries
         self.hide_test_results = hide_test_results
+        self.candidate_budget = candidate_budget
         self._sandbox_checker = DeterministicReferee(min_broken_tests=1, max_broken_tests=2)
         self._turn_counter = 0
 
@@ -196,6 +198,10 @@ class AttackerAgent:
         if _ast_equal(code, problem.clean_code):
             return False, "mutated_code is AST-identical to clean_code (comment/whitespace no-op)"
         return True, "ok"
+
+    def attack_candidates(self, problem, memory, referee, memories, budget=3, on_candidate=None):
+        from ares.agents.candidate_generation import generate
+        return generate(self, problem, memory, referee, memories, budget, on_candidate)
 
     def _validate_llm_attack(
         self, payload: dict[str, Any], problem: CodeProblem

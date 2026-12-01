@@ -3,9 +3,14 @@
 from __future__ import annotations
 
 import json
+import copy
 import logging
 import os
 import re
+import time
+import uuid
+from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any
 import httpx
 
@@ -119,6 +124,9 @@ class LocalLLMClient:
         timeout_seconds: float = 60.0,
         api_key: str | None = None,
         num_ctx: int = 8192,
+        seed: int | None = None,
+        telemetry_dir: str | Path | None = None,
+        telemetry_role: str | None = None,
     ) -> None:
         self.provider = provider.lower()
         self.model_name = model_name
@@ -127,6 +135,7 @@ class LocalLLMClient:
         self.mode = mode.lower()
         self.timeout_seconds = timeout_seconds
         self.num_ctx = max(2048, int(num_ctx))
+        self.seed = seed
         if api_key:
             self.api_key: str | None = api_key
         elif self.provider == "ollama":
@@ -136,6 +145,45 @@ class LocalLLMClient:
             self.api_key = env_key if env_key and env_key != "ollama" else None
         self._server_reachable: bool | None = None
         self.last_error: str | None = None
+        if telemetry_dir is not None and telemetry_role not in ("attacker", "defender"):
+            raise ValueError("Persistent response telemetry requires an attacker or defender role")
+        self.telemetry_dir = Path(telemetry_dir) if telemetry_dir is not None else None
+        self.telemetry_role = telemetry_role
+        self.last_response_record: dict[str, Any] | None = None
+        self.last_telemetry_error: str | None = None
+
+    @staticmethod
+    def _parse_observed_response(content: str, record: dict[str, Any]) -> dict[str, Any]:
+        """Observe the existing extraction policy without changing its result."""
+        record["raw_response_text"] = content if isinstance(content, str) else None
+        try:
+            direct = json.loads(content)
+            record["whole_response_json_object"] = isinstance(direct, dict)
+        except (ValueError, TypeError):
+            record["whole_response_json_object"] = False
+        parsed = extract_json_object(content)
+        record.update(parsed_response=parsed, parsing_success=True,
+                      json_extraction_required=not record["whole_response_json_object"])
+        return parsed
+
+    def _save_response_record(self, record: dict[str, Any]) -> None:
+        """Persist only whitelisted response fields, never request prompts/headers."""
+        self.last_response_record = copy.deepcopy(record)
+        self.last_telemetry_error = None
+        if self.telemetry_dir is None:
+            return
+        try:
+            directory = self.telemetry_dir / self.telemetry_role
+            directory.mkdir(parents=True, exist_ok=True)
+            # Exclusive, per-call files avoid overwriting previous sessions/resumes.
+            with (directory / (record["request_id"] + ".json")).open("x", encoding="utf-8") as stream:
+                json.dump(record, stream, ensure_ascii=True, indent=2)
+                stream.flush()
+                os.fsync(stream.fileno())
+        except OSError as exc:
+            # Observability must not change returned model output or trigger retries.
+            self.last_telemetry_error = type(exc).__name__
+            logger.warning("Response telemetry could not be saved (%s)", type(exc).__name__)
 
     def _openai_url(self, suffix: str) -> str:
         """Build an OpenAI-compatible endpoint URL without duplicating `/v1`."""
@@ -226,15 +274,27 @@ class LocalLLMClient:
             self._server_reachable = False
         return False
 
-    def generate_json(self, system_prompt: str, user_prompt: str) -> dict[str, Any] | None:
+    def generate_json(self, system_prompt: str, user_prompt: str, *, max_output_tokens: int | None = None) -> dict[str, Any] | None:
         """Call local LLM and parse JSON response; returns None if offline or unparseable."""
         if not self.is_live_llm_available():
             return None
 
+        started = time.perf_counter()
+        record = {"schema": "ares-llm-response-v1", "request_id": uuid.uuid4().hex,
+                  "started_at_utc": datetime.now(timezone.utc).isoformat(),
+                  "role": self.telemetry_role, "provider": self.provider, "model": self.model_name,
+                  "raw_response_text": None, "parsed_response": None, "parsing_success": False,
+                  "whole_response_json_object": None, "json_extraction_required": None,
+                  "done_reason": None, "eval_count": None, "prompt_eval_count": None,
+                  "configured_output_token_limit": None, "request_duration_seconds": None,
+                  "error_type": None}
         try:
             if self.provider == "ollama":
                 est_code_tokens = max(256, len(user_prompt) // 4)
                 max_out_tokens = min(1792, max(768, est_code_tokens + 350))
+                if max_output_tokens is not None:
+                    max_out_tokens = max(1, int(max_output_tokens))
+                record["configured_output_token_limit"] = max_out_tokens
                 # Keep num_ctx constant across calls so Ollama never unloads/reloads the model in VRAM!
                 payload: dict[str, Any] = {
                     "model": self.model_name,
@@ -251,6 +311,8 @@ class LocalLLMClient:
                     },
                 }
                 # Disable chain-of-thought token overhead on Qwen3 hybrid models in strict JSON mode
+                if self.seed is not None:
+                    payload["options"]["seed"] = self.seed
                 base_model = self.model_name.rsplit("/", 1)[-1].lower()
                 if base_model.startswith("qwen3"):
                     payload["think"] = False
@@ -263,20 +325,23 @@ class LocalLLMClient:
                             timeout=self.timeout_seconds,
                         )
                         if resp.status_code >= 500 and net_try < 2:
-                            import time
                             time.sleep(3.0 * (net_try + 1))
                             continue
                         break
                     except (httpx.ConnectError, httpx.ReadError, httpx.RemoteProtocolError):
                         if net_try == 2:
                             raise
-                        import time
                         time.sleep(4.0 * (net_try + 1))
                 assert resp is not None
                 resp.raise_for_status()
-                content = resp.json().get("message", {}).get("content", "")
+                body = resp.json()
+                content = body.get("message", {}).get("content", "")
+                record["done_reason"] = body.get("done_reason") if isinstance(body.get("done_reason"),str) else None
+                for key in ("eval_count", "prompt_eval_count"):
+                    value = body.get(key)
+                    record[key] = value if type(value) is int and value >= 0 else None
                 self.last_error = None
-                return extract_json_object(content)
+                return self._parse_observed_response(content, record)
             else:
                 payload = {
                     "model": self.model_name,
@@ -286,6 +351,9 @@ class LocalLLMClient:
                     ],
                     "temperature": self.temperature,
                 }
+                if max_output_tokens is not None:
+                    payload["max_tokens"] = max(1, int(max_output_tokens))
+                record["configured_output_token_limit"] = payload.get("max_tokens")
                 resp = httpx.post(
                     self._openai_url("chat/completions"),
                     headers=self._auth_headers(),
@@ -300,8 +368,9 @@ class LocalLLMClient:
                     .get("content", "")
                 )
                 self.last_error = None
-                return extract_json_object(content)
+                return self._parse_observed_response(content, record)
         except Exception as exc:
+            record["error_type"] = type(exc).__name__
             self.last_error = f"{type(exc).__name__}: {exc}"
             logger.warning(
                 "LocalLLMClient (%s/%s) call failed: %s",
@@ -310,3 +379,6 @@ class LocalLLMClient:
                 self.last_error,
             )
             return None
+        finally:
+            record["request_duration_seconds"] = time.perf_counter() - started
+            self._save_response_record(record)

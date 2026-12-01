@@ -15,6 +15,8 @@ import os
 from pathlib import Path
 from typing import Any, Callable
 import uuid
+import time
+from ares.orchestrator.checkpoint import TurnCheckpoint, fingerprint
 
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.graph import END, START, StateGraph
@@ -62,6 +64,7 @@ class ARESLangGraphOrchestrator:
         thread_id: str | None = None,
         initial_elo: float = 1200.0,
         bug_collector: GeneratedBugDatasetStore | None = None,
+        checkpoint: TurnCheckpoint | None = None,
     ) -> None:
         self.problems = problems if problems is not None else load_problems(exam=False)
         self.exam_problems = exam_problems if exam_problems is not None else load_problems(exam=True)
@@ -71,6 +74,7 @@ class ARESLangGraphOrchestrator:
         self.memory = memory or CogneeMemoryManager()
         self.initial_elo = float(initial_elo)
         self.bug_collector = bug_collector
+        self.checkpoint = checkpoint
         self.exam_evaluator = ExternalExamEvaluator(
             exam_problems=self.exam_problems, referee=self.referee
         )
@@ -140,6 +144,9 @@ class ARESLangGraphOrchestrator:
     ) -> dict[str, Any]:
         next_turn = state.get("turn_id", 0) + 1
         problem = self.problems[(next_turn - 1) % len(self.problems)]
+        self._turn_started = time.perf_counter()
+        if self.checkpoint:
+            self.checkpoint.begin(next_turn, problem.problem_id)
         att_mem = self.memory.retrieve_attacker_memories(problem)
         return {
             "turn_id": next_turn,
@@ -151,12 +158,13 @@ class ARESLangGraphOrchestrator:
         turn_id = state["turn_id"]
         problem = CodeProblem.model_validate(state["current_problem"])
         att_memories = state.get("attacker_memories", [])
-        att_output = self.attacker.attack(
-            problem, self.memory, turn_id=turn_id, memories=att_memories
-        )
-        att_suite = self.referee.execute_test_suite(
-            att_output.mutated_code, problem.test_cases
-        )
+        if hasattr(self.attacker, "attack_candidates") and self.attacker.llm_client.mode != "adaptive_local":
+            att_output, att_suite = self.attacker.attack_candidates(problem, self.memory, self.referee, att_memories,
+                budget=getattr(self.attacker, "candidate_budget", 3),
+                on_candidate=self.checkpoint.record_candidate if self.checkpoint else None)
+        else:
+            att_output = self.attacker.attack(problem, self.memory, turn_id=turn_id, memories=att_memories)
+            att_suite = self.referee.execute_test_suite(att_output.mutated_code, problem.test_cases)
         return {
             "attacker_output": att_output.model_dump(),
             "attacker_suite_result": att_suite.model_dump(),
@@ -165,6 +173,9 @@ class ARESLangGraphOrchestrator:
     def _route_after_attack(self, state: ARESGraphState) -> str:
         """Referee gate: send the attack to the Defender only if it broke 1-2 tests."""
         att_suite = SuiteExecutionResult.model_validate(state["attacker_suite_result"])
+        generation = state["attacker_output"].get("candidate_generation", {})
+        if generation and not generation.get("accepted"):
+            return "reject"
         validity = self.referee.classify_attack_validity(att_suite)
         return "defend" if validity == "valid_subtle_attack" else "reject"
 
@@ -227,17 +238,22 @@ class ARESLangGraphOrchestrator:
         def_mem = self.memory.retrieve_defender_memories(
             problem, att_output.mutated_code, failed_ids
         )
-        def_output = self.defender.defend(
-            problem=problem,
-            mutated_code=att_output.mutated_code,
-            attacker_suite=None if self.defender.hide_test_results else att_suite,
-            memory=self.memory,
-            turn_id=turn_id,
-            memories=def_mem,
-        )
+        # No clean reference patch or private Attacker candidate catalog is passed to Defender.
+        defender_problem = (problem.model_copy(update={"clean_code": att_output.mutated_code, "candidate_mutations": []})
+                            if att_output.candidate_generation else problem)
+        def_suite = None
+        if att_output.candidate_generation and hasattr(self.defender,"repair_candidates") and self.defender.llm_client.mode != "adaptive_local":
+            def_output,def_suite=self.defender.repair_candidates(defender_problem,att_output.mutated_code,
+                att_suite,self.referee,def_mem,budget=getattr(self.defender,"repair_budget",3),
+                on_proposal=self.checkpoint.record_repair if self.checkpoint else None)
+        else:
+            def_output = self.defender.defend(problem=defender_problem,mutated_code=att_output.mutated_code,
+                attacker_suite=None if self.defender.hide_test_results else att_suite,
+                memory=self.memory,turn_id=turn_id,memories=def_mem)
         return {
             "defender_memories": def_mem,
             "defender_output": def_output.model_dump(),
+            "defender_suite_result": def_suite.model_dump() if def_suite is not None else None,
         }
 
     def _node_referee_evaluation(self, state: ARESGraphState) -> dict[str, Any]:
@@ -253,6 +269,7 @@ class ARESLangGraphOrchestrator:
             attacker_output=att_output,
             defender_output=def_output,
             attacker_suite=att_suite,
+            defender_suite=SuiteExecutionResult.model_validate(state["defender_suite_result"]) if state.get("defender_suite_result") else None,
         )
         new_att_elo, new_def_elo = self.referee.update_elo(
             state.get("attacker_elo", self.initial_elo),
@@ -292,6 +309,18 @@ class ARESLangGraphOrchestrator:
             blind_defender=self.defender.blind_mode,
             hide_test_results=hide_results,
         )
+        if att_output.candidate_generation and not verdict.defender_skipped:
+            # Dynamic rule/Attacker labels are not independent diagnosis answers.
+            # Defender lessons contain only its own diagnosis/edit and verified repair outcome.
+            reflexion.defender_lesson = (
+                f"[DEFENDER REPAIR EXPERIENCE] predicted={def_output.predicted_defect_type}; "
+                f"repair_passed_all={verdict.defense_repaired_all_tests}. "
+                f"Diagnosis: {def_output.diagnosis}\nOwn repair diff:\n{reflexion.repair_diff}"
+            )
+            if def_output.repair_protocol:
+                reflexion.attacker_lesson = (f"[ATTACKER VALIDATED STRATEGY] {att_output.attack_strategy}; "
+                    f"observed_failures={verdict.attacker_suite_result.failed_count}/5; outcome={verdict.winner}. "
+                    f"Own mutation diff:\n{reflexion.attack_diff}")
         return {"reflexion": reflexion.model_dump()}
 
     def _node_update_memory(self, state: ARESGraphState) -> dict[str, Any]:
@@ -309,6 +338,11 @@ class ARESLangGraphOrchestrator:
         hide_results = self.defender.hide_test_results or self.attacker.hide_test_results
         # Infrastructure failures (Attacker LLM gave no usable output) teach nobody anything
         skip_learning = verdict.attacker_llm_failed
+        if att_output.candidate_generation:
+            self.memory.record_candidate_feedback(problem, att_output.candidate_attempts, turn_id)
+        if def_output.repair_protocol:
+            review_view=problem.model_copy(update={"clean_code":att_output.mutated_code,"candidate_mutations":[]})
+            self.memory.record_repair_feedback(review_view,def_output.repair_attempts,turn_id)
         mem_ids = [] if skip_learning else self.memory.record_turn_memory(
             turn_id=turn_id,
             problem=problem,
@@ -345,13 +379,30 @@ class ARESLangGraphOrchestrator:
             attacker_elo_after=state["attacker_elo"],
             defender_elo_after=state["defender_elo"],
             cognee_memory_ids=mem_ids,
+            runtime_seconds=time.perf_counter() - self._turn_started,
+            attacker_retrieved_memory_ids=["lesson:" + fingerprint(text) for text in state.get("attacker_memories", [])],
+            defender_retrieved_memory_ids=["lesson:" + fingerprint(text) for text in state.get("defender_memories", [])],
+            repair_evaluation={
+                "diagnosis_correct": None if verdict.defender_skipped else bool(def_output.is_defective),
+                "diagnosis_score": None if verdict.defender_skipped else float(def_output.is_defective),
+                "repair_score": None if verdict.defender_skipped else float(verdict.defense_repaired_all_tests),
+                "preserved_original_passing_tests": None if verdict.defender_skipped else (
+                    verdict.defender_suite_result.syntax_valid and not verdict.defender_suite_result.timed_out and
+                    set(verdict.attacker_suite_result.passed_test_ids).issubset(verdict.defender_suite_result.passed_test_ids)),
+                "classification_label_source": verdict.ground_truth_source,
+            },
         )
 
+        self._turn_records.append(record.model_dump())
+        if self.checkpoint:
+            committed = {key: state[key] for key in (
+                "turn_id", "max_turns", "exam_interval", "attacker_elo", "defender_elo", "attacker_wins",
+                "defender_wins", "draws", "rejected_attacks", "attacker_llm_failures")}
+            self.checkpoint.commit(committed, self._turn_records, self.memory, len(self.problems))
         if self.on_turn_complete:
             self.on_turn_complete(record)
 
         # Store full turn logs outside LangGraph state to avoid O(N^2) MemorySaver snapshot bloat
-        self._turn_records.append(record.model_dump())
         return {}
 
     def _node_periodic_external_exam(self, state: ARESGraphState) -> dict[str, Any]:
@@ -394,7 +445,15 @@ class ARESLangGraphOrchestrator:
         """Inspect the latest LangGraph MemorySaver checkpoint for this thread."""
         return self.graph.get_state({"configurable": {"thread_id": self.thread_id}})
 
-    def run_self_play(
+    def run_self_play(self, num_turns=25, exam_interval=25, run_baseline_exam=True):
+        if self.checkpoint:
+            if self.memory.active_backend != "local_graph" or exam_interval != 0 or run_baseline_exam or self.bug_collector:
+                raise ValueError("Checkpoint mode requires local_graph, no exams, and no bug collector")
+            with self.checkpoint:
+                return self._run_self_play(num_turns, exam_interval, run_baseline_exam)
+        return self._run_self_play(num_turns, exam_interval, run_baseline_exam)
+
+    def _run_self_play(
         self,
         num_turns: int = 25,
         exam_interval: int = 25,
@@ -435,7 +494,31 @@ class ARESLangGraphOrchestrator:
             "attacker_llm_failures": 0,
         }
 
-        if num_turns > 0:
+        if self.checkpoint:
+            # Actual normalized problem data and controls are part of the identity too.
+            self.checkpoint.identity = {**self.checkpoint.identity, "problems": fingerprint([p.model_dump() for p in self.problems]),
+                                       "num_turns": num_turns, "exam_interval": exam_interval, "initial_elo": self.initial_elo}
+            if hasattr(self.attacker, "attack_candidates") and self.attacker.llm_client.mode != "adaptive_local":
+                client = self.attacker.llm_client
+                self.checkpoint.identity["candidate_generation"] = {
+                    "schema": "bounded-ast-v2-static-quality", "budget": self.attacker.candidate_budget,
+                    "model": client.model_name, "temperature": client.temperature, "seed": client.seed}
+                self.checkpoint.identity["repair_generation"]={"schema":"source-anchored-repair-v1",
+                    "patch_mode":getattr(self.defender,"repair_patch_mode","auto"),
+                    "budget":getattr(self.defender,"repair_budget",3)}
+            saved = self.checkpoint.start(initial_state, self.memory)
+            initial_state = saved["state"]
+            self._turn_records = list(saved["completed_turns"])
+            n = initial_state["turn_id"]
+            if n != len(self._turn_records) or not 0 <= n <= num_turns:
+                raise ValueError("Invalid checkpoint turn cursor")
+            if saved["next_problem_index"] != n % len(self.problems):
+                raise ValueError("Invalid checkpoint problem cursor")
+            for i, record in enumerate(self._turn_records):
+                if record["turn_id"] != i + 1 or record["problem_id"] != self.problems[i % len(self.problems)].problem_id:
+                    raise ValueError("Invalid checkpoint record order")
+
+        if num_turns > initial_state["turn_id"]:
             recursion_limit = max(500, num_turns * 14)
             final_state = self.graph.invoke(
                 initial_state,
@@ -677,8 +760,56 @@ class ARESLangGraphOrchestrator:
                     "llm_usage_metrics.defender_llm_rate_pct",
                 ],
             },
+            "adversarial_repair_metrics_v2": {
+                "schema": "bounded-candidates-tasks-v1",
+                "bounded_protocol_tasks": sum(bool(t["attacker_output"].get("candidate_generation")) for t in turns),
+                "legacy_tasks_without_candidate_audit": sum(not bool(t["attacker_output"].get("candidate_generation")) for t in turns),
+                "attacker_tasks_attempted": total_turns,
+                "attack_candidates_evaluated": sum(a.get("docker_evaluated", False) for t in turns for a in t["attacker_output"].get("candidate_attempts", [])),
+                "candidate_generation_attempts": sum(len(t["attacker_output"].get("candidate_attempts", [])) for t in turns),
+                "attacker_tasks_exhausted": total_turns - n_defended,
+                "accepted_self_play_rounds": n_defended,
+                "successful_defender_repairs": full_repairs,
+                "diagnosis_correct_rounds": sum(bool(t.get("repair_evaluation", {}).get("diagnosis_correct")) for t in defended_turns),
+                "classification_matches_reference_label": correct_classifications,
+                "classification_denominator": n_defended,
+                "classification_note": "Dynamic labels may be mutation-rule/Attacker claims; match is not independent semantic ground truth.",
+                "candidate_runtime_seconds": sum(a.get("runtime_seconds", 0) for t in turns for a in t["attacker_output"].get("candidate_attempts", [])),
+                "legacy_turn_meaning": "Legacy turn counters count tasks, including rejected tasks, not accepted self-play rounds.",
+                "task_budget": final_state.get("max_turns", total_turns),
+                "interrupted_task_attempts": self.checkpoint.document.get("interrupted_attempts", []) if self.checkpoint else [],
+            },
+            "repair_feedback_metrics_v3": {
+                "schema":"bounded-repair-v1", "accepted_rounds":n_defended,
+                "feedback_protocol_rounds":sum(bool(t["defender_output"].get("repair_protocol")) for t in defended_turns),
+                "repair_proposals":sum(len(t["defender_output"].get("repair_attempts",[])) for t in defended_turns),
+                "first_attempt_repairs":sum(t["defender_output"].get("repair_protocol",{}).get("first_attempt_success",False) for t in defended_turns),
+                "first_attempt_denominator":sum(bool(t["defender_output"].get("repair_protocol")) for t in defended_turns),
+                "final_repairs":full_repairs,
+                "initial_diagnosis_correct":sum(bool(t["defender_output"].get("repair_protocol",{}).get("initial_diagnosis",{}).get("is_defective")) for t in defended_turns),
+                "final_diagnosis_correct":sum(bool(t.get("repair_evaluation",{}).get("diagnosis_correct")) for t in defended_turns),
+                "classification_matches_reference_label":correct_classifications,
+                "denominator":n_defended,
+                "static_candidate_rejections":sum(sum(not c["eligible"] for c in t["attacker_output"].get("candidate_generation",{}).get("catalog_audit",[])) for t in turns),
+            },
             "memory_system": memory_meta,
+            "test_guided_repair_metrics_v4": {
+                "schema": "source-anchored-repair-v1",
+                "classification_protocol": "canonical-or-unknown-v1",
+                "unknown_classifications": sum(t["defender_output"].get("predicted_defect_type") == "unknown" for t in defended_turns),
+                "diagnosis_note": "Bug-presence recognition is separate from root-cause correctness; hypotheses are not independently labeled.",
+                "static_repair_rejections": sum(sum(not p.get("docker_evaluated", False) for p in t["defender_output"].get("repair_attempts", [])) for t in defended_turns),
+                "first_attempt_repairs": sum(t["defender_output"].get("repair_protocol", {}).get("first_attempt_success", False) for t in defended_turns),
+                "final_repairs": full_repairs, "denominator": n_defended,
+            },
             "cognee_portable_memory": memory_meta,
+            "source_patch_metrics_v5": {
+                "schema": "source-anchored-repair-v1",
+                "valid_structured_patches": sum(sum(bool(p.get("structured_patch_valid")) for p in t["defender_output"].get("repair_attempts",[])) for t in defended_turns),
+                "applied_patches": sum(sum(bool(p.get("patch_applied")) for p in t["defender_output"].get("repair_attempts",[])) for t in defended_turns),
+                "docker_tested_proposals": sum(sum(bool(p.get("docker_evaluated")) for p in t["defender_output"].get("repair_attempts",[])) for t in defended_turns),
+                "verified_successful_repairs": full_repairs, "accepted_rounds": n_defended,
+            },
             "external_exam_improvement": exam_improvement,
             "pre_post_comparison": pre_post_comparison,
             "pre_post_report_paths": pre_post_report_paths,

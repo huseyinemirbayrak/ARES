@@ -655,6 +655,8 @@ def main(argv: list[str] | None = None) -> int:
         args.strict_llm = _resolve_strict_llm_mode(args, effective_argv, parser)
 
         attacker_llm = LocalLLMClient(
+            telemetry_dir=Path(args.output_dir) / "llm_responses", telemetry_role="attacker",
+            seed=llm_cfg.get("seed"),
             provider=attacker_provider,
             model_name=args.attacker_model,
             base_url=attacker_base_url,
@@ -665,6 +667,8 @@ def main(argv: list[str] | None = None) -> int:
             num_ctx=args.num_ctx,
         )
         defender_llm = LocalLLMClient(
+            telemetry_dir=Path(args.output_dir) / "llm_responses", telemetry_role="defender",
+            seed=llm_cfg.get("seed"),
             provider=defender_provider,
             model_name=args.defender_model,
             base_url=defender_base_url,
@@ -676,12 +680,15 @@ def main(argv: list[str] | None = None) -> int:
         )
 
         attacker = AttackerAgent(
+            candidate_budget=int(sp_cfg.get("attacker_candidates", 3)),
             llm_client=attacker_llm,
             blind_mode=args.blind_attacker,
             strict_llm=args.strict_llm,
             hide_test_results=args.hide_test_results,
         )
         defender = DefenderAgent(
+            repair_budget=int(sp_cfg.get("defender_repairs", 3)),
+            repair_patch_mode=sp_cfg.get("defender_patch_mode", "auto"),
             llm_client=defender_llm,
             blind_mode=args.blind_defender,
             strict_llm=args.strict_llm,
