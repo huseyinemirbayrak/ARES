@@ -1,0 +1,1142 @@
+{
+  "manifest_sha256": "d153abefd18af18d57162281d43bd6b22cc542b245372e26d5eb95a45ae21721",
+  "docker_image": "sha256:9d7e0f964ba1348eed5805424131844dd261277ec623f70cf9adbebcf3e08cac",
+  "results": [
+    {
+      "problem_id": "QUIX-001",
+      "function_name": "bitcount",
+      "reference_seconds": 7.9889009000035,
+      "suite": {
+        "syntax_valid": true,
+        "timed_out": false,
+        "total_tests": 5,
+        "passed_count": 5,
+        "failed_count": 0,
+        "failed_test_ids": [],
+        "passed_test_ids": [
+          "T1",
+          "T2",
+          "T3",
+          "T4",
+          "T5"
+        ],
+        "test_details": [
+          {
+            "test_id": "T1",
+            "description": "Deterministic test #1 for `bitcount`",
+            "call_expr": "bitcount(127)",
+            "expected_output": 7,
+            "actual_output": 7,
+            "passed": true,
+            "is_edge_case": false,
+            "error_message": null
+          },
+          {
+            "test_id": "T2",
+            "description": "Deterministic test #2 for `bitcount`",
+            "call_expr": "bitcount(128)",
+            "expected_output": 1,
+            "actual_output": 1,
+            "passed": true,
+            "is_edge_case": false,
+            "error_message": null
+          },
+          {
+            "test_id": "T3",
+            "description": "Deterministic test #3 for `bitcount`",
+            "call_expr": "bitcount(3005)",
+            "expected_output": 9,
+            "actual_output": 9,
+            "passed": true,
+            "is_edge_case": false,
+            "error_message": null
+          },
+          {
+            "test_id": "T4",
+            "description": "Deterministic test #4 for `bitcount`",
+            "call_expr": "bitcount(13)",
+            "expected_output": 3,
+            "actual_output": 3,
+            "passed": true,
+            "is_edge_case": true,
+            "error_message": null
+          },
+          {
+            "test_id": "T5",
+            "description": "Deterministic test #5 for `bitcount`",
+            "call_expr": "bitcount(14)",
+            "expected_output": 3,
+            "actual_output": 3,
+            "passed": true,
+            "is_edge_case": true,
+            "error_message": null
+          }
+        ],
+        "syntax_or_runtime_error": null
+      }
+    },
+    {
+      "problem_id": "QUIX-002",
+      "function_name": "bucketsort",
+      "reference_seconds": 4.0111632000189275,
+      "suite": {
+        "syntax_valid": true,
+        "timed_out": false,
+        "total_tests": 5,
+        "passed_count": 5,
+        "failed_count": 0,
+        "failed_test_ids": [],
+        "passed_test_ids": [
+          "T1",
+          "T2",
+          "T3",
+          "T4",
+          "T5"
+        ],
+        "test_details": [
+          {
+            "test_id": "T1",
+            "description": "Deterministic test #1 for `bucketsort`",
+            "call_expr": "bucketsort([], 14)",
+            "expected_output": [],
+            "actual_output": [],
+            "passed": true,
+            "is_edge_case": false,
+            "error_message": null
+          },
+          {
+            "test_id": "T2",
+            "description": "Deterministic test #2 for `bucketsort`",
+            "call_expr": "bucketsort([3, 11, 2, 9, 1, 5], 12)",
+            "expected_output": [
+              1,
+              2,
+              3,
+              5,
+              9,
+              11
+            ],
+            "actual_output": [
+              1,
+              2,
+              3,
+              5,
+              9,
+              11
+            ],
+            "passed": true,
+            "is_edge_case": false,
+            "error_message": null
+          },
+          {
+            "test_id": "T3",
+            "description": "Deterministic test #3 for `bucketsort`",
+            "call_expr": "bucketsort([3, 2, 4, 2, 3, 5], 6)",
+            "expected_output": [
+              2,
+              2,
+              3,
+              3,
+              4,
+              5
+            ],
+            "actual_output": [
+              2,
+              2,
+              3,
+              3,
+              4,
+              5
+            ],
+            "passed": true,
+            "is_edge_case": false,
+            "error_message": null
+          },
+          {
+            "test_id": "T4",
+            "description": "Deterministic test #4 for `bucketsort`",
+            "call_expr": "bucketsort([1, 3, 4, 6, 4, 2, 9, 1, 2, 9], 10)",
+            "expected_output": [
+              1,
+              1,
+              2,
+              2,
+              3,
+              4,
+              4,
+              6,
+              9,
+              9
+            ],
+            "actual_output": [
+              1,
+              1,
+              2,
+              2,
+              3,
+              4,
+              4,
+              6,
+              9,
+              9
+            ],
+            "passed": true,
+            "is_edge_case": true,
+            "error_message": null
+          },
+          {
+            "test_id": "T5",
+            "description": "Deterministic test #5 for `bucketsort`",
+            "call_expr": "bucketsort([20, 19, 18, 17, 16, 15, 14, 13, 12, 11], 21)",
+            "expected_output": [
+              11,
+              12,
+              13,
+              14,
+              15,
+              16,
+              17,
+              18,
+              19,
+              20
+            ],
+            "actual_output": [
+              11,
+              12,
+              13,
+              14,
+              15,
+              16,
+              17,
+              18,
+              19,
+              20
+            ],
+            "passed": true,
+            "is_edge_case": true,
+            "error_message": null
+          }
+        ],
+        "syntax_or_runtime_error": null
+      }
+    },
+    {
+      "problem_id": "QUIX-003",
+      "function_name": "find_first_in_sorted",
+      "reference_seconds": 3.9125626999884844,
+      "suite": {
+        "syntax_valid": true,
+        "timed_out": false,
+        "total_tests": 5,
+        "passed_count": 5,
+        "failed_count": 0,
+        "failed_test_ids": [],
+        "passed_test_ids": [
+          "T1",
+          "T2",
+          "T3",
+          "T4",
+          "T5"
+        ],
+        "test_details": [
+          {
+            "test_id": "T1",
+            "description": "Deterministic test #1 for `find_first_in_sorted`",
+            "call_expr": "find_first_in_sorted([3, 4, 5, 5, 5, 5, 6], 5)",
+            "expected_output": 2,
+            "actual_output": 2,
+            "passed": true,
+            "is_edge_case": false,
+            "error_message": null
+          },
+          {
+            "test_id": "T2",
+            "description": "Deterministic test #2 for `find_first_in_sorted`",
+            "call_expr": "find_first_in_sorted([3, 4, 5, 5, 5, 5, 6], 7)",
+            "expected_output": -1,
+            "actual_output": -1,
+            "passed": true,
+            "is_edge_case": false,
+            "error_message": null
+          },
+          {
+            "test_id": "T3",
+            "description": "Deterministic test #3 for `find_first_in_sorted`",
+            "call_expr": "find_first_in_sorted([3, 4, 5, 5, 5, 5, 6], 2)",
+            "expected_output": -1,
+            "actual_output": -1,
+            "passed": true,
+            "is_edge_case": false,
+            "error_message": null
+          },
+          {
+            "test_id": "T4",
+            "description": "Deterministic test #4 for `find_first_in_sorted`",
+            "call_expr": "find_first_in_sorted([3, 6, 7, 9, 9, 10, 14, 27], 14)",
+            "expected_output": 6,
+            "actual_output": 6,
+            "passed": true,
+            "is_edge_case": true,
+            "error_message": null
+          },
+          {
+            "test_id": "T5",
+            "description": "Deterministic test #5 for `find_first_in_sorted`",
+            "call_expr": "find_first_in_sorted([0, 1, 6, 8, 13, 14, 67, 128], 80)",
+            "expected_output": -1,
+            "actual_output": -1,
+            "passed": true,
+            "is_edge_case": true,
+            "error_message": null
+          }
+        ],
+        "syntax_or_runtime_error": null
+      }
+    },
+    {
+      "problem_id": "QUIX-004",
+      "function_name": "find_in_sorted",
+      "reference_seconds": 3.938140799989924,
+      "suite": {
+        "syntax_valid": true,
+        "timed_out": false,
+        "total_tests": 5,
+        "passed_count": 5,
+        "failed_count": 0,
+        "failed_test_ids": [],
+        "passed_test_ids": [
+          "T1",
+          "T2",
+          "T3",
+          "T4",
+          "T5"
+        ],
+        "test_details": [
+          {
+            "test_id": "T1",
+            "description": "Deterministic test #1 for `find_in_sorted`",
+            "call_expr": "find_in_sorted([3, 4, 5, 5, 5, 5, 6], 5)",
+            "expected_output": 3,
+            "actual_output": 3,
+            "passed": true,
+            "is_edge_case": false,
+            "error_message": null
+          },
+          {
+            "test_id": "T2",
+            "description": "Deterministic test #2 for `find_in_sorted`",
+            "call_expr": "find_in_sorted([1, 2, 3, 4, 6, 7, 8], 5)",
+            "expected_output": -1,
+            "actual_output": -1,
+            "passed": true,
+            "is_edge_case": false,
+            "error_message": null
+          },
+          {
+            "test_id": "T3",
+            "description": "Deterministic test #3 for `find_in_sorted`",
+            "call_expr": "find_in_sorted([1, 2, 3, 4, 6, 7, 8], 4)",
+            "expected_output": 3,
+            "actual_output": 3,
+            "passed": true,
+            "is_edge_case": false,
+            "error_message": null
+          },
+          {
+            "test_id": "T4",
+            "description": "Deterministic test #4 for `find_in_sorted`",
+            "call_expr": "find_in_sorted([2, 4, 6, 8, 10, 12, 14, 16, 18, 20], 18)",
+            "expected_output": 8,
+            "actual_output": 8,
+            "passed": true,
+            "is_edge_case": true,
+            "error_message": null
+          },
+          {
+            "test_id": "T5",
+            "description": "Deterministic test #5 for `find_in_sorted`",
+            "call_expr": "find_in_sorted([3, 5, 6, 7, 8, 9, 12, 13, 14, 24, 26, 27], 0)",
+            "expected_output": -1,
+            "actual_output": -1,
+            "passed": true,
+            "is_edge_case": true,
+            "error_message": null
+          }
+        ],
+        "syntax_or_runtime_error": null
+      }
+    },
+    {
+      "problem_id": "QUIX-005",
+      "function_name": "flatten",
+      "reference_seconds": 4.206996800028719,
+      "suite": {
+        "syntax_valid": true,
+        "timed_out": false,
+        "total_tests": 5,
+        "passed_count": 5,
+        "failed_count": 0,
+        "failed_test_ids": [],
+        "passed_test_ids": [
+          "T1",
+          "T2",
+          "T3",
+          "T4",
+          "T5"
+        ],
+        "test_details": [
+          {
+            "test_id": "T1",
+            "description": "Deterministic test #1 for `flatten`",
+            "call_expr": "flatten([[1, [], [2, 3]], [[4]], 5])",
+            "expected_output": [
+              1,
+              2,
+              3,
+              4,
+              5
+            ],
+            "actual_output": [
+              1,
+              2,
+              3,
+              4,
+              5
+            ],
+            "passed": true,
+            "is_edge_case": false,
+            "error_message": null
+          },
+          {
+            "test_id": "T2",
+            "description": "Deterministic test #2 for `flatten`",
+            "call_expr": "flatten([[], [], [], [], []])",
+            "expected_output": [],
+            "actual_output": [],
+            "passed": true,
+            "is_edge_case": false,
+            "error_message": null
+          },
+          {
+            "test_id": "T3",
+            "description": "Deterministic test #3 for `flatten`",
+            "call_expr": "flatten([[], [], 1, [], 1, [], []])",
+            "expected_output": [
+              1,
+              1
+            ],
+            "actual_output": [
+              1,
+              1
+            ],
+            "passed": true,
+            "is_edge_case": false,
+            "error_message": null
+          },
+          {
+            "test_id": "T4",
+            "description": "Deterministic test #4 for `flatten`",
+            "call_expr": "flatten([1, 2, 3, [[4]]])",
+            "expected_output": [
+              1,
+              2,
+              3,
+              4
+            ],
+            "actual_output": [
+              1,
+              2,
+              3,
+              4
+            ],
+            "passed": true,
+            "is_edge_case": true,
+            "error_message": null
+          },
+          {
+            "test_id": "T5",
+            "description": "Deterministic test #5 for `flatten`",
+            "call_expr": "flatten([1, 4, 6])",
+            "expected_output": [
+              1,
+              4,
+              6
+            ],
+            "actual_output": [
+              1,
+              4,
+              6
+            ],
+            "passed": true,
+            "is_edge_case": true,
+            "error_message": null
+          }
+        ],
+        "syntax_or_runtime_error": null
+      }
+    },
+    {
+      "problem_id": "QUIX-006",
+      "function_name": "gcd",
+      "reference_seconds": 3.9453348999959417,
+      "suite": {
+        "syntax_valid": true,
+        "timed_out": false,
+        "total_tests": 5,
+        "passed_count": 5,
+        "failed_count": 0,
+        "failed_test_ids": [],
+        "passed_test_ids": [
+          "T1",
+          "T2",
+          "T3",
+          "T4",
+          "T5"
+        ],
+        "test_details": [
+          {
+            "test_id": "T1",
+            "description": "Deterministic test #1 for `gcd`",
+            "call_expr": "gcd(17, 0)",
+            "expected_output": 17,
+            "actual_output": 17,
+            "passed": true,
+            "is_edge_case": false,
+            "error_message": null
+          },
+          {
+            "test_id": "T2",
+            "description": "Deterministic test #2 for `gcd`",
+            "call_expr": "gcd(13, 13)",
+            "expected_output": 13,
+            "actual_output": 13,
+            "passed": true,
+            "is_edge_case": false,
+            "error_message": null
+          },
+          {
+            "test_id": "T3",
+            "description": "Deterministic test #3 for `gcd`",
+            "call_expr": "gcd(37, 600)",
+            "expected_output": 1,
+            "actual_output": 1,
+            "passed": true,
+            "is_edge_case": false,
+            "error_message": null
+          },
+          {
+            "test_id": "T4",
+            "description": "Deterministic test #4 for `gcd`",
+            "call_expr": "gcd(20, 100)",
+            "expected_output": 20,
+            "actual_output": 20,
+            "passed": true,
+            "is_edge_case": true,
+            "error_message": null
+          },
+          {
+            "test_id": "T5",
+            "description": "Deterministic test #5 for `gcd`",
+            "call_expr": "gcd(624129, 2061517)",
+            "expected_output": 18913,
+            "actual_output": 18913,
+            "passed": true,
+            "is_edge_case": true,
+            "error_message": null
+          }
+        ],
+        "syntax_or_runtime_error": null
+      }
+    },
+    {
+      "problem_id": "QUIX-007",
+      "function_name": "get_factors",
+      "reference_seconds": 4.0122845999430865,
+      "suite": {
+        "syntax_valid": true,
+        "timed_out": false,
+        "total_tests": 5,
+        "passed_count": 5,
+        "failed_count": 0,
+        "failed_test_ids": [],
+        "passed_test_ids": [
+          "T1",
+          "T2",
+          "T3",
+          "T4",
+          "T5"
+        ],
+        "test_details": [
+          {
+            "test_id": "T1",
+            "description": "Deterministic test #1 for `get_factors`",
+            "call_expr": "get_factors(1)",
+            "expected_output": [],
+            "actual_output": [],
+            "passed": true,
+            "is_edge_case": false,
+            "error_message": null
+          },
+          {
+            "test_id": "T2",
+            "description": "Deterministic test #2 for `get_factors`",
+            "call_expr": "get_factors(100)",
+            "expected_output": [
+              2,
+              2,
+              5,
+              5
+            ],
+            "actual_output": [
+              2,
+              2,
+              5,
+              5
+            ],
+            "passed": true,
+            "is_edge_case": false,
+            "error_message": null
+          },
+          {
+            "test_id": "T3",
+            "description": "Deterministic test #3 for `get_factors`",
+            "call_expr": "get_factors(101)",
+            "expected_output": [
+              101
+            ],
+            "actual_output": [
+              101
+            ],
+            "passed": true,
+            "is_edge_case": false,
+            "error_message": null
+          },
+          {
+            "test_id": "T4",
+            "description": "Deterministic test #4 for `get_factors`",
+            "call_expr": "get_factors(104)",
+            "expected_output": [
+              2,
+              2,
+              2,
+              13
+            ],
+            "actual_output": [
+              2,
+              2,
+              2,
+              13
+            ],
+            "passed": true,
+            "is_edge_case": true,
+            "error_message": null
+          },
+          {
+            "test_id": "T5",
+            "description": "Deterministic test #5 for `get_factors`",
+            "call_expr": "get_factors(2)",
+            "expected_output": [
+              2
+            ],
+            "actual_output": [
+              2
+            ],
+            "passed": true,
+            "is_edge_case": true,
+            "error_message": null
+          }
+        ],
+        "syntax_or_runtime_error": null
+      }
+    },
+    {
+      "problem_id": "QUIX-008",
+      "function_name": "hanoi",
+      "reference_seconds": 10.975183000031393,
+      "suite": {
+        "syntax_valid": true,
+        "timed_out": false,
+        "total_tests": 5,
+        "passed_count": 5,
+        "failed_count": 0,
+        "failed_test_ids": [],
+        "passed_test_ids": [
+          "T1",
+          "T2",
+          "T3",
+          "T4",
+          "T5"
+        ],
+        "test_details": [
+          {
+            "test_id": "T1",
+            "description": "Deterministic test #1 for `hanoi`",
+            "call_expr": "hanoi(0, 1, 3)",
+            "expected_output": [],
+            "actual_output": [],
+            "passed": true,
+            "is_edge_case": false,
+            "error_message": null
+          },
+          {
+            "test_id": "T2",
+            "description": "Deterministic test #2 for `hanoi`",
+            "call_expr": "hanoi(1, 1, 3)",
+            "expected_output": [
+              [
+                1,
+                3
+              ]
+            ],
+            "actual_output": [
+              [
+                1,
+                3
+              ]
+            ],
+            "passed": true,
+            "is_edge_case": false,
+            "error_message": null
+          },
+          {
+            "test_id": "T3",
+            "description": "Deterministic test #3 for `hanoi`",
+            "call_expr": "hanoi(2, 1, 3)",
+            "expected_output": [
+              [
+                1,
+                2
+              ],
+              [
+                1,
+                3
+              ],
+              [
+                2,
+                3
+              ]
+            ],
+            "actual_output": [
+              [
+                1,
+                2
+              ],
+              [
+                1,
+                3
+              ],
+              [
+                2,
+                3
+              ]
+            ],
+            "passed": true,
+            "is_edge_case": false,
+            "error_message": null
+          },
+          {
+            "test_id": "T4",
+            "description": "Deterministic test #4 for `hanoi`",
+            "call_expr": "hanoi(3, 1, 3)",
+            "expected_output": [
+              [
+                1,
+                3
+              ],
+              [
+                1,
+                2
+              ],
+              [
+                3,
+                2
+              ],
+              [
+                1,
+                3
+              ],
+              [
+                2,
+                1
+              ],
+              [
+                2,
+                3
+              ],
+              [
+                1,
+                3
+              ]
+            ],
+            "actual_output": [
+              [
+                1,
+                3
+              ],
+              [
+                1,
+                2
+              ],
+              [
+                3,
+                2
+              ],
+              [
+                1,
+                3
+              ],
+              [
+                2,
+                1
+              ],
+              [
+                2,
+                3
+              ],
+              [
+                1,
+                3
+              ]
+            ],
+            "passed": true,
+            "is_edge_case": true,
+            "error_message": null
+          },
+          {
+            "test_id": "T5",
+            "description": "Deterministic test #5 for `hanoi`",
+            "call_expr": "hanoi(4, 1, 3)",
+            "expected_output": [
+              [
+                1,
+                2
+              ],
+              [
+                1,
+                3
+              ],
+              [
+                2,
+                3
+              ],
+              [
+                1,
+                2
+              ],
+              [
+                3,
+                1
+              ],
+              [
+                3,
+                2
+              ],
+              [
+                1,
+                2
+              ],
+              [
+                1,
+                3
+              ],
+              [
+                2,
+                3
+              ],
+              [
+                2,
+                1
+              ],
+              [
+                3,
+                1
+              ],
+              [
+                2,
+                3
+              ],
+              [
+                1,
+                2
+              ],
+              [
+                1,
+                3
+              ],
+              [
+                2,
+                3
+              ]
+            ],
+            "actual_output": [
+              [
+                1,
+                2
+              ],
+              [
+                1,
+                3
+              ],
+              [
+                2,
+                3
+              ],
+              [
+                1,
+                2
+              ],
+              [
+                3,
+                1
+              ],
+              [
+                3,
+                2
+              ],
+              [
+                1,
+                2
+              ],
+              [
+                1,
+                3
+              ],
+              [
+                2,
+                3
+              ],
+              [
+                2,
+                1
+              ],
+              [
+                3,
+                1
+              ],
+              [
+                2,
+                3
+              ],
+              [
+                1,
+                2
+              ],
+              [
+                1,
+                3
+              ],
+              [
+                2,
+                3
+              ]
+            ],
+            "passed": true,
+            "is_edge_case": true,
+            "error_message": null
+          }
+        ],
+        "syntax_or_runtime_error": null
+      }
+    },
+    {
+      "problem_id": "QUIX-009",
+      "function_name": "is_valid_parenthesization",
+      "reference_seconds": 13.756809999991674,
+      "suite": {
+        "syntax_valid": true,
+        "timed_out": false,
+        "total_tests": 5,
+        "passed_count": 5,
+        "failed_count": 0,
+        "failed_test_ids": [],
+        "passed_test_ids": [
+          "T1",
+          "T2",
+          "T3",
+          "T4",
+          "T5"
+        ],
+        "test_details": [
+          {
+            "test_id": "T1",
+            "description": "Deterministic test #1 for `is_valid_parenthesization`",
+            "call_expr": "is_valid_parenthesization('((()()))()')",
+            "expected_output": true,
+            "actual_output": true,
+            "passed": true,
+            "is_edge_case": false,
+            "error_message": null
+          },
+          {
+            "test_id": "T2",
+            "description": "Deterministic test #2 for `is_valid_parenthesization`",
+            "call_expr": "is_valid_parenthesization(')()(')",
+            "expected_output": false,
+            "actual_output": false,
+            "passed": true,
+            "is_edge_case": false,
+            "error_message": null
+          },
+          {
+            "test_id": "T3",
+            "description": "Deterministic test #3 for `is_valid_parenthesization`",
+            "call_expr": "is_valid_parenthesization('((')",
+            "expected_output": false,
+            "actual_output": false,
+            "passed": true,
+            "is_edge_case": false,
+            "error_message": null
+          },
+          {
+            "test_id": "T4",
+            "description": "Deterministic test #4 for `is_valid_parenthesization`",
+            "call_expr": "is_valid_parenthesization('')",
+            "expected_output": true,
+            "actual_output": true,
+            "passed": true,
+            "is_edge_case": true,
+            "error_message": null
+          },
+          {
+            "test_id": "T5",
+            "description": "Deterministic test #5 for `is_valid_parenthesization`",
+            "call_expr": "is_valid_parenthesization('()()()')",
+            "expected_output": true,
+            "actual_output": true,
+            "passed": true,
+            "is_edge_case": true,
+            "error_message": null
+          }
+        ],
+        "syntax_or_runtime_error": null
+      }
+    },
+    {
+      "problem_id": "QUIX-010",
+      "function_name": "kheapsort",
+      "reference_seconds": 23.658827700011898,
+      "suite": {
+        "syntax_valid": true,
+        "timed_out": false,
+        "total_tests": 5,
+        "passed_count": 5,
+        "failed_count": 0,
+        "failed_test_ids": [],
+        "passed_test_ids": [
+          "T1",
+          "T2",
+          "T3",
+          "T4",
+          "T5"
+        ],
+        "test_details": [
+          {
+            "test_id": "T1",
+            "description": "Deterministic test #1 for `kheapsort`",
+            "call_expr": "kheapsort([1, 2, 3, 4, 5], 0)",
+            "expected_output": [
+              1,
+              2,
+              3,
+              4,
+              5
+            ],
+            "actual_output": [
+              1,
+              2,
+              3,
+              4,
+              5
+            ],
+            "passed": true,
+            "is_edge_case": false,
+            "error_message": null
+          },
+          {
+            "test_id": "T2",
+            "description": "Deterministic test #2 for `kheapsort`",
+            "call_expr": "kheapsort([3, 2, 1, 5, 4], 2)",
+            "expected_output": [
+              1,
+              2,
+              3,
+              4,
+              5
+            ],
+            "actual_output": [
+              1,
+              2,
+              3,
+              4,
+              5
+            ],
+            "passed": true,
+            "is_edge_case": false,
+            "error_message": null
+          },
+          {
+            "test_id": "T3",
+            "description": "Deterministic test #3 for `kheapsort`",
+            "call_expr": "kheapsort([5, 4, 3, 2, 1], 4)",
+            "expected_output": [
+              1,
+              2,
+              3,
+              4,
+              5
+            ],
+            "actual_output": [
+              1,
+              2,
+              3,
+              4,
+              5
+            ],
+            "passed": true,
+            "is_edge_case": false,
+            "error_message": null
+          },
+          {
+            "test_id": "T4",
+            "description": "Deterministic test #4 for `kheapsort`",
+            "call_expr": "kheapsort([3, 12, 5, 1, 6], 3)",
+            "expected_output": [
+              1,
+              3,
+              5,
+              6,
+              12
+            ],
+            "actual_output": [
+              1,
+              3,
+              5,
+              6,
+              12
+            ],
+            "passed": true,
+            "is_edge_case": true,
+            "error_message": null
+          },
+          {
+            "test_id": "T5",
+            "description": "Deterministic test #5 for `kheapsort`",
+            "call_expr": "kheapsort([2, 1], 1)",
+            "expected_output": [
+              1,
+              2
+            ],
+            "actual_output": [
+              1,
+              2
+            ],
+            "passed": true,
+            "is_edge_case": true,
+            "error_message": null
+          }
+        ],
+        "syntax_or_runtime_error": null
+      }
+    }
+  ]
+}

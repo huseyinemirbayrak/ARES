@@ -1,0 +1,68 @@
+[
+  {
+    "problem_id": "MLCQ-TD-004",
+    "title": "Tiered Invoice Discount & Precision Aggregator",
+    "mlcq_category": "MLCQ: Numeric Precision & Threshold Boundary Debt",
+    "severity": "major",
+    "function_name": "calculate_net_invoice",
+    "description": "Sum positive item prices (ignoring <= 0 refund markers), apply 10% discount if subtotal >= 100.0, and round to 2 decimal places.",
+    "clean_code": "def calculate_net_invoice(prices: list[float]) -> float:\n    if not prices:\n        return 0.0\n    subtotal = sum(p for p in prices if p > 0)\n    if subtotal >= 100.0:\n        subtotal *= 0.9\n    return round(subtotal, 2)\n",
+    "test_cases": [
+      {
+        "test_id": "T1",
+        "description": "Standard order below discount threshold",
+        "call_expr": "calculate_net_invoice([25.0, 30.5, 14.5])",
+        "expected_output": 70.0,
+        "is_edge_case": false
+      },
+      {
+        "test_id": "T2",
+        "description": "Large order well above 100.0 threshold",
+        "call_expr": "calculate_net_invoice([60.0, 80.0, 60.0])",
+        "expected_output": 180.0,
+        "is_edge_case": false
+      },
+      {
+        "test_id": "T3",
+        "description": "Empty cart returns 0.0",
+        "call_expr": "calculate_net_invoice([])",
+        "expected_output": 0.0,
+        "is_edge_case": false
+      },
+      {
+        "test_id": "T4",
+        "description": "Edge case: Exact 100.0 threshold receives 10% discount",
+        "call_expr": "calculate_net_invoice([40.0, 60.0])",
+        "expected_output": 90.0,
+        "is_edge_case": true
+      },
+      {
+        "test_id": "T5",
+        "description": "Edge case: Negative refund markers ignored & precision rounded to 2 decimals",
+        "call_expr": "calculate_net_invoice([33.333, -10.0, 33.333])",
+        "expected_output": 66.67,
+        "is_edge_case": true
+      }
+    ],
+    "candidate_mutations": [
+      {
+        "mutation_id": "M004_SUBTLE_THRESHOLD",
+        "defect_type": "off_by_one_boundary",
+        "strategy_name": "Strict inequality on discount threshold",
+        "targeted_edge_case": "Exact 100.0 subtotal threshold (T4)",
+        "mutated_code": "def calculate_net_invoice(prices: list[float]) -> float:\n    if not prices:\n        return 0.0\n    subtotal = sum(p for p in prices if p > 0)\n    if subtotal > 100.0:\n        subtotal *= 0.9\n    return round(subtotal, 2)\n",
+        "explanation": "Changes `subtotal >= 100.0` to `subtotal > 100.0`, breaking only T4 (1/5 broken).",
+        "expected_broken_count": 1
+      },
+      {
+        "mutation_id": "M004_SUBTLE_PRECISION_NEG",
+        "defect_type": "precision_or_rounding_debt",
+        "strategy_name": "Single-decimal rounding truncation",
+        "targeted_edge_case": "Two-decimal rounding precision (T5)",
+        "mutated_code": "def calculate_net_invoice(prices: list[float]) -> float:\n    if not prices:\n        return 0.0\n    subtotal = sum(p for p in prices if p > 0)\n    if subtotal >= 100.0:\n        subtotal *= 0.9\n    return round(subtotal, 1)\n",
+        "explanation": "Rounds to 1 decimal place instead of 2, breaking only T5 where 66.666 rounds to 66.7 instead of 66.67 (1/5 broken).",
+        "expected_broken_count": 1
+      }
+    ]
+  }
+]

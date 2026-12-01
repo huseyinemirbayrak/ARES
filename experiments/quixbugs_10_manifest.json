@@ -1,0 +1,98 @@
+{
+  "schema": "ares-quixbugs10-preparation-v1",
+  "selection": "First ten problems in existing load_quixbugs_suite() order; ten turns attempt these once without wraparound.",
+  "model": "qwen2.5-coder:3b",
+  "model_digest": "f72c60cabf6237b07f6e632b2c48d533cef25eda2efbd34bed21c5e9c01e6225",
+  "problems": [
+    {
+      "turn": 1,
+      "problem_id": "QUIX-001",
+      "function_name": "bitcount",
+      "source": "ares/datasets/QuixBugs-master/correct_python_programs/bitcount.py",
+      "code_lines": 6,
+      "test_count": 5,
+      "sha256": "3a674953f4c317bc0aa2e75e389039ad23b594f2429176c0fb53a5ac1712d265"
+    },
+    {
+      "turn": 2,
+      "problem_id": "QUIX-002",
+      "function_name": "bucketsort",
+      "source": "ares/datasets/QuixBugs-master/correct_python_programs/bucketsort.py",
+      "code_lines": 10,
+      "test_count": 5,
+      "sha256": "0425156ad26ffe2ea1ffdc832be7535a3e9c8a82706129ced164a927af76e25c"
+    },
+    {
+      "turn": 3,
+      "problem_id": "QUIX-003",
+      "function_name": "find_first_in_sorted",
+      "source": "ares/datasets/QuixBugs-master/correct_python_programs/find_first_in_sorted.py",
+      "code_lines": 17,
+      "test_count": 5,
+      "sha256": "8c957aa4df8efebbdfe63ba17188fdbfb766b4e11d2e693d7b3a00a15d00822d"
+    },
+    {
+      "turn": 4,
+      "problem_id": "QUIX-004",
+      "function_name": "find_in_sorted",
+      "source": "ares/datasets/QuixBugs-master/correct_python_programs/find_in_sorted.py",
+      "code_lines": 13,
+      "test_count": 5,
+      "sha256": "c5c60f793a721916ca6c8f204dceb2c10de10226d0cfabddea2b792f7849c26d"
+    },
+    {
+      "turn": 5,
+      "problem_id": "QUIX-005",
+      "function_name": "flatten",
+      "source": "ares/datasets/QuixBugs-master/correct_python_programs/flatten.py",
+      "code_lines": 7,
+      "test_count": 5,
+      "sha256": "eb56eb299c4ff2781a133e10f6abd28aa8193bac59dd2879fc0deedd402f23ec"
+    },
+    {
+      "turn": 6,
+      "problem_id": "QUIX-006",
+      "function_name": "gcd",
+      "source": "ares/datasets/QuixBugs-master/correct_python_programs/gcd.py",
+      "code_lines": 5,
+      "test_count": 5,
+      "sha256": "afbbd45d298211e17dac39678859258b2a9533da8d01463380ab0f52e57a7e64"
+    },
+    {
+      "turn": 7,
+      "problem_id": "QUIX-007",
+      "function_name": "get_factors",
+      "source": "ares/datasets/QuixBugs-master/correct_python_programs/get_factors.py",
+      "code_lines": 9,
+      "test_count": 5,
+      "sha256": "3eddf259da217aee811e636aadd9b020d2c4a20d169f010db7890d82f5a8f45b"
+    },
+    {
+      "turn": 8,
+      "problem_id": "QUIX-008",
+      "function_name": "hanoi",
+      "source": "ares/datasets/QuixBugs-master/correct_python_programs/hanoi.py",
+      "code_lines": 9,
+      "test_count": 5,
+      "sha256": "aeb0e686027c1c8a4ea6fec172dae9f153a1043c56c470de95e680928bcd2525"
+    },
+    {
+      "turn": 9,
+      "problem_id": "QUIX-009",
+      "function_name": "is_valid_parenthesization",
+      "source": "ares/datasets/QuixBugs-master/correct_python_programs/is_valid_parenthesization.py",
+      "code_lines": 11,
+      "test_count": 5,
+      "sha256": "693c46d007966adaf7dadfa20a758ad38ce55ff5206d171d504e0e12fd12fd46"
+    },
+    {
+      "turn": 10,
+      "problem_id": "QUIX-010",
+      "function_name": "kheapsort",
+      "source": "ares/datasets/QuixBugs-master/correct_python_programs/kheapsort.py",
+      "code_lines": 11,
+      "test_count": 5,
+      "sha256": "f0f503f30bec3ba772c6f40f3f889390a8431bafb8fce51f8cc50ff70874221e"
+    }
+  ]
+}

@@ -1,0 +1,268 @@
+[
+  {
+    "problem_id": "QUIX-001",
+    "function_name": "bitcount",
+    "original_eligible_catalog_count": 7,
+    "after_static_screen": 4,
+    "ranked_ids": [
+      "NUM_7_-1",
+      "NUM_7_1",
+      "NUM_19_1",
+      "NUM_24_1"
+    ],
+    "catalog": [
+      {
+        "candidate_id": "AST_MUT_001_OFFSET",
+        "strategy": "Removed +/- 1 boundary offset",
+        "mutated_code": "def bitcount(n):\n    count = 0\n    while n:\n        n &= n\n        count += 1\n    return count\n",
+        "eligible": false,
+        "quality_reason": "identity_bitwise_update_non_progress",
+        "rank": 100
+      },
+      {
+        "candidate_id": "NUM_7_-1",
+        "strategy": "Numeric boundary 0 -> -1",
+        "mutated_code": "def bitcount(n):\n    count = -1\n    while n:\n        n &= n - 1\n        count += 1\n    return count\n",
+        "eligible": true,
+        "quality_reason": "initialization_or_index_change",
+        "rank": 50
+      },
+      {
+        "candidate_id": "NUM_7_1",
+        "strategy": "Numeric boundary 0 -> 1",
+        "mutated_code": "def bitcount(n):\n    count = 1\n    while n:\n        n &= n - 1\n        count += 1\n    return count\n",
+        "eligible": true,
+        "quality_reason": "initialization_or_index_change",
+        "rank": 50
+      },
+      {
+        "candidate_id": "NUM_19_-1",
+        "strategy": "Numeric boundary 1 -> 0",
+        "mutated_code": "def bitcount(n):\n    count = 0\n    while n:\n        n &= n - 1\n        count += 0\n    return count\n",
+        "eligible": false,
+        "quality_reason": "neutral_zero_update",
+        "rank": 100
+      },
+      {
+        "candidate_id": "NUM_19_1",
+        "strategy": "Numeric boundary 1 -> 2",
+        "mutated_code": "def bitcount(n):\n    count = 0\n    while n:\n        n &= n - 1\n        count += 2\n    return count\n",
+        "eligible": true,
+        "quality_reason": "broad_accumulator_or_loop_update",
+        "rank": 80
+      },
+      {
+        "candidate_id": "NUM_24_-1",
+        "strategy": "Numeric boundary 1 -> 0",
+        "mutated_code": "def bitcount(n):\n    count = 0\n    while n:\n        n &= n - 0\n        count += 1\n    return count\n",
+        "eligible": false,
+        "quality_reason": "identity_update_via_zero_offset",
+        "rank": 100
+      },
+      {
+        "candidate_id": "NUM_24_1",
+        "strategy": "Numeric boundary 1 -> 2",
+        "mutated_code": "def bitcount(n):\n    count = 0\n    while n:\n        n &= n - 2\n        count += 1\n    return count\n",
+        "eligible": true,
+        "quality_reason": "broad_accumulator_or_loop_update",
+        "rank": 80
+      }
+    ]
+  },
+  {
+    "problem_id": "QUIX-002",
+    "function_name": "bucketsort",
+    "original_eligible_catalog_count": 4,
+    "after_static_screen": 3,
+    "ranked_ids": [
+      "NUM_38_-1",
+      "NUM_38_1",
+      "NUM_28_1"
+    ],
+    "catalog": [
+      {
+        "candidate_id": "NUM_28_-1",
+        "strategy": "Numeric boundary 1 -> 0",
+        "mutated_code": "def bucketsort(arr, k):\n    counts = [0] * k\n    for x in arr:\n        counts[x] += 0\n    sorted_arr = []\n    for i, count in enumerate(counts):\n        sorted_arr.extend([i] * count)\n    return sorted_arr\n",
+        "eligible": false,
+        "quality_reason": "neutral_zero_update",
+        "rank": 100
+      },
+      {
+        "candidate_id": "NUM_28_1",
+        "strategy": "Numeric boundary 1 -> 2",
+        "mutated_code": "def bucketsort(arr, k):\n    counts = [0] * k\n    for x in arr:\n        counts[x] += 2\n    sorted_arr = []\n    for i, count in enumerate(counts):\n        sorted_arr.extend([i] * count)\n    return sorted_arr\n",
+        "eligible": true,
+        "quality_reason": "broad_accumulator_or_loop_update",
+        "rank": 80
+      },
+      {
+        "candidate_id": "NUM_38_-1",
+        "strategy": "Numeric boundary 0 -> -1",
+        "mutated_code": "def bucketsort(arr, k):\n    counts = [-1] * k\n    for x in arr:\n        counts[x] += 1\n    sorted_arr = []\n    for i, count in enumerate(counts):\n        sorted_arr.extend([i] * count)\n    return sorted_arr\n",
+        "eligible": true,
+        "quality_reason": "initialization_or_index_change",
+        "rank": 50
+      },
+      {
+        "candidate_id": "NUM_38_1",
+        "strategy": "Numeric boundary 0 -> 1",
+        "mutated_code": "def bucketsort(arr, k):\n    counts = [1] * k\n    for x in arr:\n        counts[x] += 1\n    sorted_arr = []\n    for i, count in enumerate(counts):\n        sorted_arr.extend([i] * count)\n    return sorted_arr\n",
+        "eligible": true,
+        "quality_reason": "initialization_or_index_change",
+        "rank": 50
+      }
+    ]
+  },
+  {
+    "problem_id": "QUIX-003",
+    "function_name": "find_first_in_sorted",
+    "original_eligible_catalog_count": 16,
+    "after_static_screen": 13,
+    "ranked_ids": [
+      "AST_MUT_002_CMP",
+      "AST_MUT_004_OFFSET",
+      "NUM_70_-1",
+      "NUM_70_1",
+      "NUM_97_-1",
+      "NUM_97_1",
+      "NUM_29_-1",
+      "NUM_29_1",
+      "NUM_9_-1",
+      "NUM_9_1",
+      "NUM_37_-1",
+      "NUM_37_1",
+      "NUM_83_1"
+    ],
+    "catalog": [
+      {
+        "candidate_id": "AST_MUT_001_CMP",
+        "strategy": "Changed `<` to inclusive `<=` boundary",
+        "mutated_code": "def find_first_in_sorted(arr, x):\n    lo = 0\n    hi = len(arr)\n    while lo <= hi:\n        mid = (lo + hi) // 2\n        if x == arr[mid] and (mid == 0 or x != arr[mid - 1]):\n            return mid\n        elif x <= arr[mid]:\n            hi = mid\n        else:\n            lo = mid + 1\n    return -1\n",
+        "eligible": false,
+        "quality_reason": "indexed_loop_exhausted_boundary_risk",
+        "rank": 100
+      },
+      {
+        "candidate_id": "AST_MUT_002_CMP",
+        "strategy": "Changed `<=` to strict `<` boundary",
+        "mutated_code": "def find_first_in_sorted(arr, x):\n    lo = 0\n    hi = len(arr)\n    while lo < hi:\n        mid = (lo + hi) // 2\n        if x == arr[mid] and (mid == 0 or x != arr[mid - 1]):\n            return mid\n        elif x < arr[mid]:\n            hi = mid\n        else:\n            lo = mid + 1\n    return -1\n",
+        "eligible": true,
+        "quality_reason": "conditional_boundary_preferred",
+        "rank": 0
+      },
+      {
+        "candidate_id": "AST_MUT_003_OFFSET",
+        "strategy": "Removed +/- 1 boundary offset",
+        "mutated_code": "def find_first_in_sorted(arr, x):\n    lo = 0\n    hi = len(arr)\n    while lo < hi:\n        mid = (lo + hi) // 2\n        if x == arr[mid] and (mid == 0 or x != arr[mid - 1]):\n            return mid\n        elif x <= arr[mid]:\n            hi = mid\n        else:\n            lo = mid\n    return -1\n",
+        "eligible": false,
+        "quality_reason": "loop_update_dropped_progress_offset",
+        "rank": 100
+      },
+      {
+        "candidate_id": "AST_MUT_004_OFFSET",
+        "strategy": "Removed +/- 1 boundary offset",
+        "mutated_code": "def find_first_in_sorted(arr, x):\n    lo = 0\n    hi = len(arr)\n    while lo < hi:\n        mid = (lo + hi) // 2\n        if x == arr[mid] and (mid == 0 or x != arr[mid]):\n            return mid\n        elif x <= arr[mid]:\n            hi = mid\n        else:\n            lo = mid + 1\n    return -1\n",
+        "eligible": true,
+        "quality_reason": "conditional_boundary_preferred",
+        "rank": 0
+      },
+      {
+        "candidate_id": "NUM_9_-1",
+        "strategy": "Numeric boundary 0 -> -1",
+        "mutated_code": "def find_first_in_sorted(arr, x):\n    lo = -1\n    hi = len(arr)\n    while lo < hi:\n        mid = (lo + hi) // 2\n        if x == arr[mid] and (mid == 0 or x != arr[mid - 1]):\n            return mid\n        elif x <= arr[mid]:\n            hi = mid\n        else:\n            lo = mid + 1\n    return -1\n",
+        "eligible": true,
+        "quality_reason": "initialization_or_index_change",
+        "rank": 50
+      },
+      {
+        "candidate_id": "NUM_9_1",
+        "strategy": "Numeric boundary 0 -> 1",
+        "mutated_code": "def find_first_in_sorted(arr, x):\n    lo = 1\n    hi = len(arr)\n    while lo < hi:\n        mid = (lo + hi) // 2\n        if x == arr[mid] and (mid == 0 or x != arr[mid - 1]):\n            return mid\n        elif x <= arr[mid]:\n            hi = mid\n        else:\n            lo = mid + 1\n    return -1\n",
+        "eligible": true,
+        "quality_reason": "initialization_or_index_change",
+        "rank": 50
+      },
+      {
+        "candidate_id": "NUM_29_-1",
+        "strategy": "Numeric boundary 1 -> 0",
+        "mutated_code": "def find_first_in_sorted(arr, x):\n    lo = 0\n    hi = len(arr)\n    while lo < hi:\n        mid = (lo + hi) // 2\n        if x == arr[mid] and (mid == 0 or x != arr[mid - 1]):\n            return mid\n        elif x <= arr[mid]:\n            hi = mid\n        else:\n            lo = mid + 1\n    return -0\n",
+        "eligible": true,
+        "quality_reason": "local_expression_change",
+        "rank": 20
+      },
+      {
+        "candidate_id": "NUM_29_1",
+        "strategy": "Numeric boundary 1 -> 2",
+        "mutated_code": "def find_first_in_sorted(arr, x):\n    lo = 0\n    hi = len(arr)\n    while lo < hi:\n        mid = (lo + hi) // 2\n        if x == arr[mid] and (mid == 0 or x != arr[mid - 1]):\n            return mid\n        elif x <= arr[mid]:\n            hi = mid\n        else:\n            lo = mid + 1\n    return -2\n",
+        "eligible": true,
+        "quality_reason": "local_expression_change",
+        "rank": 20
+      },
+      {
+        "candidate_id": "NUM_37_-1",
+        "strategy": "Numeric boundary 2 -> 1",
+        "mutated_code": "def find_first_in_sorted(arr, x):\n    lo = 0\n    hi = len(arr)\n    while lo < hi:\n        mid = (lo + hi) // 1\n        if x == arr[mid] and (mid == 0 or x != arr[mid - 1]):\n            return mid\n        elif x <= arr[mid]:\n            hi = mid\n        else:\n            lo = mid + 1\n    return -1\n",
+        "eligible": true,
+        "quality_reason": "initialization_or_index_change",
+        "rank": 50
+      },
+      {
+        "candidate_id": "NUM_37_1",
+        "strategy": "Numeric boundary 2 -> 3",
+        "mutated_code": "def find_first_in_sorted(arr, x):\n    lo = 0\n    hi = len(arr)\n    while lo < hi:\n        mid = (lo + hi) // 3\n        if x == arr[mid] and (mid == 0 or x != arr[mid - 1]):\n            return mid\n        elif x <= arr[mid]:\n            hi = mid\n        else:\n            lo = mid + 1\n    return -1\n",
+        "eligible": true,
+        "quality_reason": "initialization_or_index_change",
+        "rank": 50
+      },
+      {
+        "candidate_id": "NUM_70_-1",
+        "strategy": "Numeric boundary 0 -> -1",
+        "mutated_code": "def find_first_in_sorted(arr, x):\n    lo = 0\n    hi = len(arr)\n    while lo < hi:\n        mid = (lo + hi) // 2\n        if x == arr[mid] and (mid == -1 or x != arr[mid - 1]):\n            return mid\n        elif x <= arr[mid]:\n            hi = mid\n        else:\n            lo = mid + 1\n    return -1\n",
+        "eligible": true,
+        "quality_reason": "conditional_boundary_preferred",
+        "rank": 0
+      },
+      {
+        "candidate_id": "NUM_70_1",
+        "strategy": "Numeric boundary 0 -> 1",
+        "mutated_code": "def find_first_in_sorted(arr, x):\n    lo = 0\n    hi = len(arr)\n    while lo < hi:\n        mid = (lo + hi) // 2\n        if x == arr[mid] and (mid == 1 or x != arr[mid - 1]):\n            return mid\n        elif x <= arr[mid]:\n            hi = mid\n        else:\n            lo = mid + 1\n    return -1\n",
+        "eligible": true,
+        "quality_reason": "conditional_boundary_preferred",
+        "rank": 0
+      },
+      {
+        "candidate_id": "NUM_83_-1",
+        "strategy": "Numeric boundary 1 -> 0",
+        "mutated_code": "def find_first_in_sorted(arr, x):\n    lo = 0\n    hi = len(arr)\n    while lo < hi:\n        mid = (lo + hi) // 2\n        if x == arr[mid] and (mid == 0 or x != arr[mid - 1]):\n            return mid\n        elif x <= arr[mid]:\n            hi = mid\n        else:\n            lo = mid + 0\n    return -1\n",
+        "eligible": false,
+        "quality_reason": "loop_update_dropped_progress_offset",
+        "rank": 100
+      },
+      {
+        "candidate_id": "NUM_83_1",
+        "strategy": "Numeric boundary 1 -> 2",
+        "mutated_code": "def find_first_in_sorted(arr, x):\n    lo = 0\n    hi = len(arr)\n    while lo < hi:\n        mid = (lo + hi) // 2\n        if x == arr[mid] and (mid == 0 or x != arr[mid - 1]):\n            return mid\n        elif x <= arr[mid]:\n            hi = mid\n        else:\n            lo = mid + 2\n    return -1\n",
+        "eligible": true,
+        "quality_reason": "initialization_or_index_change",
+        "rank": 50
+      },
+      {
+        "candidate_id": "NUM_97_-1",
+        "strategy": "Numeric boundary 1 -> 0",
+        "mutated_code": "def find_first_in_sorted(arr, x):\n    lo = 0\n    hi = len(arr)\n    while lo < hi:\n        mid = (lo + hi) // 2\n        if x == arr[mid] and (mid == 0 or x != arr[mid - 0]):\n            return mid\n        elif x <= arr[mid]:\n            hi = mid\n        else:\n            lo = mid + 1\n    return -1\n",
+        "eligible": true,
+        "quality_reason": "conditional_boundary_preferred",
+        "rank": 0
+      },
+      {
+        "candidate_id": "NUM_97_1",
+        "strategy": "Numeric boundary 1 -> 2",
+        "mutated_code": "def find_first_in_sorted(arr, x):\n    lo = 0\n    hi = len(arr)\n    while lo < hi:\n        mid = (lo + hi) // 2\n        if x == arr[mid] and (mid == 0 or x != arr[mid - 2]):\n            return mid\n        elif x <= arr[mid]:\n            hi = mid\n        else:\n            lo = mid + 1\n    return -1\n",
+        "eligible": true,
+        "quality_reason": "conditional_boundary_preferred",
+        "rank": 0
+      }
+    ]
+  }
+]

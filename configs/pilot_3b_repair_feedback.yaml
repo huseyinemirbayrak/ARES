@@ -1,0 +1,44 @@
+project_name: ARES three-problem bounded repair-feedback pilot
+self_play:
+  default_turns: 3
+  exam_interval: 0
+  run_baseline_exam: false
+  strict_llm: true
+  blind_attacker: false
+  blind_defender: false
+  hide_test_results: true
+  in_context_history_window: 1
+  attacker_candidates: 3
+  defender_repairs: 3
+referee:
+  min_broken_tests_for_valid_attack: 1
+  max_broken_tests_for_valid_attack: 2
+  execution_timeout_seconds: 3.0
+memory:
+  backend: local_graph
+  portable_store_dir: experiment_runs/quixbugs10_3b/memory
+  portable_bundle_file: experiment_runs/quixbugs10_3b/memory/cognee_portable_graph.json
+  top_k_memories: 1
+  auto_export_portable_snapshot: true
+llm:
+  mode: ollama
+  timeout_seconds: 120.0
+  num_ctx: 4096
+  attacker_model:
+    provider: ollama
+    model_name: qwen2.5-coder:3b
+    base_url: http://localhost:11434
+    temperature: 0.1
+  defender_model:
+    provider: ollama
+    model_name: qwen2.5-coder:3b
+    base_url: http://localhost:11434
+    temperature: 0.1
+  seed: 42
+datasets:
+  self_play_dataset_path: quixbugs
+  external_exam_dataset_path: examples/smoke_3b_empty_exam.json
+  save_generated_bugs: false
+  generated_dataset_dir: experiment_runs/quixbugs10_3b/generated_datasets
+logging:
+  output_dir: experiment_runs/quixbugs10_3b/outputs

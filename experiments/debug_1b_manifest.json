@@ -1,0 +1,17 @@
+{
+  "schema": "ares-quixbugs10-preparation-v1",
+  "selection": "One existing trusted problem; normal live Attacker selection; test-guided Defender v2",
+  "model": "qwen2.5-coder:3b",
+  "model_digest": "f72c60cabf6237b07f6e632b2c48d533cef25eda2efbd34bed21c5e9c01e6225",
+  "problems": [
+    {
+      "turn": 1,
+      "problem_id": "QUIX-003",
+      "function_name": "find_first_in_sorted",
+      "source": "ares/datasets/QuixBugs-master/correct_python_programs/find_first_in_sorted.py",
+      "code_lines": 17,
+      "test_count": 5,
+      "sha256": "8c957aa4df8efebbdfe63ba17188fdbfb766b4e11d2e693d7b3a00a15d00822d"
+    }
+  ]
+}
