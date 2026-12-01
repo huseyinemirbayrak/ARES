@@ -366,7 +366,8 @@ Tur akışını LangGraph ile çizer. `MemorySaver` her adımdan sonra durumu ka
 | Dosya / Ad | Ne yapar |
 |---|---|
 | `mlcq_technical_debt_suite.json` | Varsayılan Arena seti (8 problem) |
-| `external_exam_benchmark.json` | Varsayılan sınav seti (6 problem) |
+| `external_exam_benchmark_50.json` | Varsayılan sınav seti (50 problem: ilk 6'sı eski set, 44'ü arena ile çakışmayan yeni sorular; `scripts/build_exam_50.py` ile üretilir) |
+| `external_exam_benchmark.json` | Eski 6 soruluk sınav (testler ve `--append-to-exam-benchmark` için duruyor) |
 | `loader.py` → `load_problems(path, exam)` | Yol verilmezse varsayılan Arena ya da sınav setini yükler; işi adaptöre devreder |
 
 ### `adapter.py` — Tak-çıkar adaptör
@@ -509,6 +510,6 @@ uv run pytest -q
 - **Öğrenme yalnızca prompt üzerinden olur.** Model ağırlıkları değişmez. Hafızadan gelen dersler kötüyse ya da prompt'a sığmıyorsa öğrenme olmaz, hatta kötüleşebilir.
 - **Bağlam penceresi.** 68 turluk koşular `num_ctx=4096` ile yapıldı. Hafıza dolunca prompt tahminen 3,2–3,5 bin token oluyor; cevap payıyla bu sınırı aşabilir. Ollama taşan prompt'un başını, yani kuralları sessizce keser. `--num-ctx 8192` önerilir.
 - **Az geçerli saldırı.** Eski koşularda turların yalnızca %12–21'inde saldırı 1–2 test kuralına uydu. Hakem kapısından sonra Defender yalnızca bu turlarda oynuyor, yani öğrenecek az örneği var.
-- **Küçük sınav.** Sınavda 6 soru var; 1 soru 16,7 puan eder. Tek koşudan çıkan farklar gürültü olabilir.
+- **Sınav boyutu.** Varsayılan sınav artık 50 soru, yani 1 soru 2 puan. Eskiden 6 soruydu ve 1 soru 16,7 puan ediyordu. Tek koşudan çıkan küçük farklar yine de gürültü olabilir.
 - **Varsayılan Arena seti küçük (8 problem).** 68 turluk koşular ayrı bir 68 problemlik dosyayla yapıldı.
 - **Cognee.** Paket kurulu ve erişilebilir değilse sistem `local_graph` ile çalışır. Bunu açıkça raporlar ve sahtelemez.
