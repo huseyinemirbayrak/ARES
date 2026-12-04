@@ -139,3 +139,27 @@ Get-Content .\outputs\pre_post_comparison.md
 - `--embedding-provider`, `--embedding-model`, `--embedding-dimensions`, `--cognee-search-type`, `--cognify-interval`: Gerçek Cognee ayarları.
 - `--llm-mode {auto,ollama,openai_compatible,adaptive_local}`, `--base-url`, `--api-key`, `--llm-timeout`, `--num-ctx`: LLM sağlayıcı ve bağlam penceresi ayarları.
 - `--strict-llm` / `--no-strict-llm`, `--blind-attacker` / `--no-blind-attacker`, `--blind-defender` / `--no-blind-defender`: Bilimsel değerlendirme ve kapalı-kutu test ayarları (`--strict-llm` varsayılan olarak açıktır).
+
+## Run, stop and resume
+
+Every turn is saved as it finishes: `self_play_turns.jsonl` (append + fsync), `progress.json`
+(status `running` / `stopped` / `finished`), `external_exams.json` (after each exam) and the memory store.
+A crash or `kill -9` loses at most the turn in progress.
+
+```bash
+# start a run
+uv run python run_ares.py --turns 100 --exam-interval 25 --output-dir outputs --memory-dir memory_store --fresh-memory
+
+# stop cleanly at the next turn boundary (any one of these)
+#   Ctrl+C once (a second Ctrl+C aborts immediately), or: kill -TERM <pid>
+touch outputs/STOP            # removed automatically when honoured
+
+# continue the same run up to 100 turns TOTAL (never combine with --fresh-memory)
+uv run python run_ares.py --turns 100 --exam-interval 25 --output-dir outputs --memory-dir memory_store --resume
+```
+
+A stopped run skips the final exam by default (add `--final-exam-on-stop` to run one) and writes all
+final reports; the terminal summary says `STOPPED EARLY at turn X of Y`. `--resume` reuses the baseline
+exam, ELO and counters; problems follow `(turn_id - 1) % len(problems)`, so order continues unchanged.
+Use the same `--output-dir`/`--memory-dir`. `--save-every N` sets the memory bundle export cadence when
+`auto_export_portable_snapshot` is off (default 1).
