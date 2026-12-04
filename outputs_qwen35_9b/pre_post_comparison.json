@@ -1,0 +1,175 @@
+{
+  "baseline_exam_id": "EXAM_TURN_000",
+  "final_exam_id": "EXAM_TURN_003",
+  "baseline_turn": 0,
+  "final_turn": 3,
+  "num_exam_problems": 5,
+  "metrics": {
+    "defender_full_repair_rate": {
+      "label": "Defender Full Repair Rate (%)",
+      "before": 80.0,
+      "after": 80.0,
+      "delta": 0.0
+    },
+    "defender_bug_detection_rate": {
+      "label": "Defender Bug Detection Rate (%)",
+      "before": 100.0,
+      "after": 100.0,
+      "delta": 0.0
+    },
+    "defender_classification_accuracy": {
+      "label": "Defender Classification Accuracy (%)",
+      "before": 80.0,
+      "after": 80.0,
+      "delta": 0.0
+    },
+    "defender_avg_test_pass_rate": {
+      "label": "Defender Avg Test Pass Rate (%)",
+      "before": 88.0,
+      "after": 96.0,
+      "delta": 8.0
+    },
+    "defender_combined_score": {
+      "label": "Defender Combined Score (%)",
+      "before": 80.0,
+      "after": 80.0,
+      "delta": 0.0
+    },
+    "attacker_valid_subtle_rate": {
+      "label": "Attacker Valid Subtle Attack Rate (%)",
+      "before": 80.0,
+      "after": 40.0,
+      "delta": -40.0
+    },
+    "defender_clean_control_pass_rate": {
+      "label": "Defender Clean-Control Pass Rate (%)",
+      "before": 80.0,
+      "after": 100.0,
+      "delta": 20.0
+    },
+    "defender_false_positive_rate": {
+      "label": "Defender False-Positive Rate on Clean Code (%) (lower is better)",
+      "before": 20.0,
+      "after": 0.0,
+      "delta": -20.0
+    },
+    "memory_knowledge_nodes": {
+      "label": "Memory Knowledge Graph Nodes",
+      "before": 0,
+      "after": 15,
+      "delta": 15
+    }
+  },
+  "repair_transitions": {
+    "gained": [],
+    "regressed": [],
+    "always_solved": [
+      "EXAM-TD-101",
+      "EXAM-TD-102",
+      "EXAM-TD-103",
+      "EXAM-TD-104"
+    ],
+    "still_unsolved": [
+      "EXAM-TD-105"
+    ]
+  },
+  "detection_transitions": {
+    "gained": [],
+    "regressed": [],
+    "always_correct": [
+      "EXAM-TD-101",
+      "EXAM-TD-102",
+      "EXAM-TD-103",
+      "EXAM-TD-104",
+      "EXAM-TD-105"
+    ],
+    "still_missed": []
+  },
+  "per_problem_comparison": [
+    {
+      "problem_id": "EXAM-TD-101",
+      "title": "Minimum Temperature Delta Tracker",
+      "function_name": "max_negative_dip",
+      "ground_truth_defect": "negative_or_zero_edge_debt",
+      "before_repaired": true,
+      "after_repaired": true,
+      "repair_status": "ALWAYS_SOLVED",
+      "before_passed_tests": "5/5",
+      "after_passed_tests": "5/5",
+      "before_detected": true,
+      "after_detected": true,
+      "before_classified": true,
+      "after_classified": true,
+      "before_predicted_defect": "negative_or_zero_edge_debt",
+      "after_predicted_defect": "negative_or_zero_edge_debt"
+    },
+    {
+      "problem_id": "EXAM-TD-102",
+      "title": "CPU Quota Throttling Threshold Checker",
+      "function_name": "compute_throttled_bill",
+      "ground_truth_defect": "off_by_one_boundary",
+      "before_repaired": true,
+      "after_repaired": true,
+      "repair_status": "ALWAYS_SOLVED",
+      "before_passed_tests": "5/5",
+      "after_passed_tests": "5/5",
+      "before_detected": true,
+      "after_detected": true,
+      "before_classified": true,
+      "after_classified": true,
+      "before_predicted_defect": "off_by_one_boundary",
+      "after_predicted_defect": "off_by_one_boundary"
+    },
+    {
+      "problem_id": "EXAM-TD-103",
+      "title": "Leaderboard Top-N Selector with Alphabetical Tie-Break",
+      "function_name": "top_n_players",
+      "ground_truth_defect": "tie_breaker_or_duplicate_debt",
+      "before_repaired": true,
+      "after_repaired": true,
+      "repair_status": "ALWAYS_SOLVED",
+      "before_passed_tests": "5/5",
+      "after_passed_tests": "5/5",
+      "before_detected": true,
+      "after_detected": true,
+      "before_classified": true,
+      "after_classified": true,
+      "before_predicted_defect": "tie_breaker_or_duplicate_debt",
+      "after_predicted_defect": "tie_breaker_or_duplicate_debt"
+    },
+    {
+      "problem_id": "EXAM-TD-104",
+      "title": "Consecutive Signal Packet Bundler",
+      "function_name": "bundle_packets",
+      "ground_truth_defect": "empty_or_singleton_debt",
+      "before_repaired": true,
+      "after_repaired": true,
+      "repair_status": "ALWAYS_SOLVED",
+      "before_passed_tests": "5/5",
+      "after_passed_tests": "5/5",
+      "before_detected": true,
+      "after_detected": true,
+      "before_classified": true,
+      "after_classified": true,
+      "before_predicted_defect": "empty_or_singleton_debt",
+      "after_predicted_defect": "empty_or_singleton_debt"
+    },
+    {
+      "problem_id": "EXAM-TD-105",
+      "title": "Sequential Memory Pool Block Allocator",
+      "function_name": "reserve_memory_blocks",
+      "ground_truth_defect": "state_accumulation_debt",
+      "before_repaired": false,
+      "after_repaired": false,
+      "repair_status": "STILL_UNSOLVED",
+      "before_passed_tests": "2/5",
+      "after_passed_tests": "4/5",
+      "before_detected": true,
+      "after_detected": true,
+      "before_classified": false,
+      "after_classified": false,
+      "before_predicted_defect": "off_by_one_boundary",
+      "after_predicted_defect": "off_by_one_boundary"
+    }
+  ]
+}

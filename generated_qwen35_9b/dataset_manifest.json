@@ -1,0 +1,21 @@
+{
+  "output_dir": "generated_qwen35_9b",
+  "total_saved_bugs": 2,
+  "saved_this_run": 2,
+  "duplicates_skipped_this_run": 0,
+  "rejected_this_run": 0,
+  "rejection_reasons_this_run": {},
+  "evaded_defender_count": 0,
+  "caught_by_defender_count": 2,
+  "evaded_defender_rate_pct": 0.0,
+  "unique_source_problems": 2,
+  "defect_type_distribution": {
+    "negative_or_zero_edge_debt": 1,
+    "off_by_one_boundary": 1
+  },
+  "files": {
+    "jsonl": "generated_qwen35_9b/generated_bugs.jsonl",
+    "exam_benchmark_json": "generated_qwen35_9b/generated_exam_benchmark.json",
+    "manifest_json": "generated_qwen35_9b/dataset_manifest.json"
+  }
+}
