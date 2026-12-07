@@ -85,23 +85,23 @@
     "test_cases": [
       {
         "test_id": "T1",
-        "description": "Median (p50) of 5 latencies",
-        "call_expr": "compute_percentile([50.0, 10.0, 30.0, 20.0, 40.0], 50)",
-        "expected_output": 30.0,
+        "description": "Low and median percentiles across 5 latencies",
+        "call_expr": "[compute_percentile([50.0, 10.0, 30.0, 20.0, 40.0], 10), compute_percentile([50.0, 10.0, 30.0, 20.0, 40.0], 50), compute_percentile([50.0, 10.0, 30.0, 20.0, 40.0], 95)]",
+        "expected_output": [10.0, 30.0, 50.0],
         "is_edge_case": false
       },
       {
         "test_id": "T2",
-        "description": "p80 of 5 latencies",
-        "call_expr": "compute_percentile([10.0, 20.0, 30.0, 40.0, 50.0], 80)",
-        "expected_output": 40.0,
+        "description": "Fine-grained p1 and p91 rank boundaries",
+        "call_expr": "[compute_percentile([float(i) for i in range(1, 102)], 1), compute_percentile([1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0], 91)]",
+        "expected_output": [2.0, 11.0],
         "is_edge_case": false
       },
       {
         "test_id": "T3",
-        "description": "p100 upper bound latency",
-        "call_expr": "compute_percentile([12.0, 45.0, 19.0], 100)",
-        "expected_output": 45.0,
+        "description": "p100 and above-100 upper bound latency clamping",
+        "call_expr": "[compute_percentile([12.0, 45.0, 19.0], 100), compute_percentile([12.0, 45.0, 19.0], 125)]",
+        "expected_output": [45.0, 45.0],
         "is_edge_case": false
       },
       {
@@ -165,23 +165,23 @@
       },
       {
         "test_id": "T3",
-        "description": "Single request allowed",
-        "call_expr": "count_allowed_requests([42], 10, 1)",
-        "expected_output": 1,
+        "description": "Unit window size=1 allows spaced requests",
+        "call_expr": "count_allowed_requests([10, 12], 1, 1)",
+        "expected_output": 2,
         "is_edge_case": false
       },
       {
         "test_id": "T4",
-        "description": "Edge case: Exact window expiration boundary (t - window_size + 1)",
-        "call_expr": "count_allowed_requests([1, 2, 4], 3, 2)",
+        "description": "Edge case: Exact window expiration boundary (t - window_size + 1) under saturation",
+        "call_expr": "count_allowed_requests([1, 2, 4, 4], 3, 2)",
         "expected_output": 3,
         "is_edge_case": true
       },
       {
         "test_id": "T5",
-        "description": "Edge case: Zero capacity or empty timestamps",
-        "call_expr": "count_allowed_requests([1, 2, 3], 5, 0)",
-        "expected_output": 0,
+        "description": "Edge case: Non-positive capacity, non-positive window, or empty timestamps",
+        "call_expr": "[count_allowed_requests([1, 2, 3], 5, 0), count_allowed_requests([1, 2, 3], 5, -1), count_allowed_requests([1, 2, 3], 0, 2), count_allowed_requests([1, 2, 3], -2, 2), count_allowed_requests([], 5, 2)]",
+        "expected_output": [0, 0, 0, 0, 0],
         "is_edge_case": true
       }
     ],
@@ -217,8 +217,8 @@
     "test_cases": [
       {
         "test_id": "T1",
-        "description": "Standard order below discount threshold",
-        "call_expr": "calculate_net_invoice([25.0, 30.5, 14.5])",
+        "description": "Standard order below discount threshold including sub-dollar item",
+        "call_expr": "calculate_net_invoice([25.0, 30.0, 14.5, 0.5])",
         "expected_output": 70.0,
         "is_edge_case": false
       },
@@ -356,16 +356,16 @@
       },
       {
         "test_id": "T2",
-        "description": "k larger than record count",
-        "call_expr": "select_top_anomalies([('api', 10), ('web', 20)], 5)",
-        "expected_output": ["web", "api"],
+        "description": "k larger than record count and singleton k=1 selection",
+        "call_expr": "[select_top_anomalies([('api', 10), ('web', 20)], 5), select_top_anomalies([('api', 10), ('web', 20)], 1)]",
+        "expected_output": [["web", "api"], ["web"]],
         "is_edge_case": false
       },
       {
         "test_id": "T3",
-        "description": "Empty records or k=0 returns empty list",
-        "call_expr": "select_top_anomalies([('auth', 50)], 0)",
-        "expected_output": [],
+        "description": "Empty records, k=0, or negative k returns empty list",
+        "call_expr": "[select_top_anomalies([('auth', 50), ('db', 90)], 0), select_top_anomalies([('auth', 50), ('db', 90)], -1), select_top_anomalies([], 2)]",
+        "expected_output": [[], [], []],
         "is_edge_case": false
       },
       {
@@ -429,9 +429,9 @@
       },
       {
         "test_id": "T3",
-        "description": "Identical full semver strings",
-        "call_expr": "compare_semver('3.0.1', '3.0.1')",
-        "expected_output": 0,
+        "description": "Identical semver strings including leading/trailing dot normalization",
+        "call_expr": "[compare_semver('3.0.1', '3.0.1'), compare_semver('  .3.0.1.  ', '\\t.3..0.1.\\n')]",
+        "expected_output": [0, 0],
         "is_edge_case": false
       },
       {
@@ -443,9 +443,9 @@
       },
       {
         "test_id": "T5",
-        "description": "Edge case: Omitted trailing patch segment ('1.2' == '1.2.0')",
-        "call_expr": "compare_semver('1.2', '1.2.0')",
-        "expected_output": 0,
+        "description": "Edge case: Omitted trailing segments on either v1 or v2",
+        "call_expr": "[compare_semver('1.2', '1.2.0'), compare_semver('1.2.0', '1.2'), compare_semver('1.0.0', '1')]",
+        "expected_output": [0, 0, 0],
         "is_edge_case": true
       }
     ],
@@ -481,23 +481,23 @@
     "test_cases": [
       {
         "test_id": "T1",
-        "description": "Fulfill across first two batches",
-        "call_expr": "allocate_fifo_inventory([10, 20, 30], 15)",
-        "expected_output": [0, 15, 30],
+        "description": "Fulfill across first two batches with unit remainder boundary",
+        "call_expr": "allocate_fifo_inventory([10, 20, 30], 11)",
+        "expected_output": [0, 19, 30],
         "is_edge_case": false
       },
       {
         "test_id": "T2",
-        "description": "Fulfill within first batch only",
-        "call_expr": "allocate_fifo_inventory([25, 10], 10)",
-        "expected_output": [15, 10],
+        "description": "Fulfill within first batch including exact batch match and unit order",
+        "call_expr": "[allocate_fifo_inventory([25, 10], 10), allocate_fifo_inventory([25, 10], 1), allocate_fifo_inventory([10, 15], 10)]",
+        "expected_output": [[15, 10], [24, 10], [0, 15]],
         "is_edge_case": false
       },
       {
         "test_id": "T3",
-        "description": "Zero order leaves batches untouched",
-        "call_expr": "allocate_fifo_inventory([5, 10], 0)",
-        "expected_output": [5, 10],
+        "description": "Non-positive order or empty batches leaves stock untouched",
+        "call_expr": "[allocate_fifo_inventory([5, 10], 0), allocate_fifo_inventory([5, 10], -3), allocate_fifo_inventory([], 5)]",
+        "expected_output": [[5, 10], [5, 10], []],
         "is_edge_case": false
       },
       {

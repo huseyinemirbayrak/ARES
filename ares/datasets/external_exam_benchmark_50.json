@@ -67,8 +67,8 @@
     "test_cases": [
       {
         "test_id": "E1",
-        "description": "Usage below 50.0 threshold",
-        "call_expr": "compute_throttled_bill([10.0, 15.0, 5.0])",
+        "description": "Usage below 50.0 threshold including fractional sub-unit usage",
+        "call_expr": "compute_throttled_bill([10.0, 14.5, 5.0, 0.5])",
         "expected_output": 30.0,
         "is_edge_case": false
       },
@@ -134,19 +134,28 @@
       },
       {
         "test_id": "E2",
-        "description": "n exceeds player count",
-        "call_expr": "top_n_players([('dan', 5), ('eve', 15)], 4)",
+        "description": "n exceeds player count and singleton n=1 leader",
+        "call_expr": "[top_n_players([('dan', 5), ('eve', 15)], 4), top_n_players([('dan', 5), ('eve', 15)], 1)]",
         "expected_output": [
-          "eve",
-          "dan"
+          [
+            "eve",
+            "dan"
+          ],
+          [
+            "eve"
+          ]
         ],
         "is_edge_case": false
       },
       {
         "test_id": "E3",
-        "description": "n=0 returns empty list",
-        "call_expr": "top_n_players([('alice', 10)], 0)",
-        "expected_output": [],
+        "description": "Empty scores, n=0, or negative n returns empty list",
+        "call_expr": "[top_n_players([('alice', 10), ('bob', 20)], 0), top_n_players([('alice', 10), ('bob', 20)], -1), top_n_players([], 2)]",
+        "expected_output": [
+          [],
+          [],
+          []
+        ],
         "is_edge_case": false
       },
       {
@@ -286,32 +295,49 @@
     "test_cases": [
       {
         "test_id": "E1",
-        "description": "Span across first two blocks",
-        "call_expr": "reserve_memory_blocks([64, 128, 256], 100)",
+        "description": "Span across first two blocks leaving unit remainder",
+        "call_expr": "reserve_memory_blocks([64, 128, 256], 65)",
         "expected_output": [
           0,
-          92,
+          127,
           256
         ],
         "is_edge_case": false
       },
       {
         "test_id": "E2",
-        "description": "Fit inside first block",
-        "call_expr": "reserve_memory_blocks([128, 64], 32)",
+        "description": "Fit inside first block including exact block match and unit request",
+        "call_expr": "[reserve_memory_blocks([128, 64], 32), reserve_memory_blocks([128, 64], 1), reserve_memory_blocks([32, 64], 32)]",
         "expected_output": [
-          96,
-          64
+          [
+            96,
+            64
+          ],
+          [
+            127,
+            64
+          ],
+          [
+            0,
+            64
+          ]
         ],
         "is_edge_case": false
       },
       {
         "test_id": "E3",
-        "description": "Zero allocation request",
-        "call_expr": "reserve_memory_blocks([32, 64], 0)",
+        "description": "Non-positive allocation or empty block pool leaves blocks untouched",
+        "call_expr": "[reserve_memory_blocks([32, 64], 0), reserve_memory_blocks([32, 64], -8), reserve_memory_blocks([], 16)]",
         "expected_output": [
-          32,
-          64
+          [
+            32,
+            64
+          ],
+          [
+            32,
+            64
+          ],
+          []
         ],
         "is_edge_case": false
       },
@@ -374,9 +400,12 @@
       },
       {
         "test_id": "E3",
-        "description": "Equal 3-part versions",
-        "call_expr": "compare_api_versions('2.4.1', '2.4.1')",
-        "expected_output": 0,
+        "description": "Equal 3-part versions including whitespace and extra dot normalization",
+        "call_expr": "[compare_api_versions('2.4.1', '2.4.1'), compare_api_versions('  .2.4.1.  ', '\\t.2..4.1.\\n')]",
+        "expected_output": [
+          0,
+          0
+        ],
         "is_edge_case": false
       },
       {
@@ -388,9 +417,13 @@
       },
       {
         "test_id": "E5",
-        "description": "Edge case: Short version string ('2.4' == '2.4.0')",
-        "call_expr": "compare_api_versions('2.4', '2.4.0')",
-        "expected_output": 0,
+        "description": "Edge case: Short version string on either side",
+        "call_expr": "[compare_api_versions('2.4', '2.4.0'), compare_api_versions('2.4.0', '2.4'), compare_api_versions('2.0.0', '2')]",
+        "expected_output": [
+          0,
+          0,
+          0
+        ],
         "is_edge_case": true
       }
     ],
@@ -600,9 +633,9 @@
     "test_cases": [
       {
         "test_id": "E1",
-        "description": "Middle value",
-        "call_expr": "bucket_index(25, 10, 5)",
-        "expected_output": 2,
+        "description": "Second bucket",
+        "call_expr": "bucket_index(15, 10, 5)",
+        "expected_output": 1,
         "is_edge_case": false
       },
       {
@@ -667,11 +700,16 @@
       },
       {
         "test_id": "E2",
-        "description": "Second page",
-        "call_expr": "paginate([1, 2, 3, 4, 5], 2, 2)",
+        "description": "Second page and unit per_page",
+        "call_expr": "[paginate([1, 2, 3, 4, 5], 2, 2), paginate([1, 2, 3], 2, 1)]",
         "expected_output": [
-          3,
-          4
+          [
+            3,
+            4
+          ],
+          [
+            2
+          ]
         ],
         "is_edge_case": false
       },
@@ -686,9 +724,13 @@
       },
       {
         "test_id": "E4",
-        "description": "Page zero invalid",
-        "call_expr": "paginate([1, 2, 3], 0, 2)",
-        "expected_output": [],
+        "description": "Invalid page or per_page",
+        "call_expr": "[paginate([1, 2, 3], 0, 2), paginate([1, 2, 3], 1, 0), paginate([1, 2, 3], 1, -1)]",
+        "expected_output": [
+          [],
+          [],
+          []
+        ],
         "is_edge_case": true
       },
       {
@@ -1137,9 +1179,12 @@
       },
       {
         "test_id": "E2",
-        "description": "Even spacing",
-        "call_expr": "max_gap([2, 4, 6, 8])",
-        "expected_output": 2,
+        "description": "Two elements and even spacing",
+        "call_expr": "[max_gap([9, 2]), max_gap([2, 4, 6, 8])]",
+        "expected_output": [
+          7,
+          2
+        ],
         "is_edge_case": false
       },
       {
@@ -1493,8 +1538,8 @@
       },
       {
         "test_id": "E4",
-        "description": "Large positive",
-        "call_expr": "sign_label(10**6)",
+        "description": "Unit positive boundary",
+        "call_expr": "sign_label(1)",
         "expected_output": "positive",
         "is_edge_case": false
       },
@@ -1905,9 +1950,9 @@
       },
       {
         "test_id": "E3",
-        "description": "Edge: fractional result",
-        "call_expr": "celsius_to_fahrenheit(37.3)",
-        "expected_output": 99.14,
+        "description": "Edge: fractional result rounded to 2 decimals",
+        "call_expr": "celsius_to_fahrenheit(37.33)",
+        "expected_output": 99.19,
         "is_edge_case": true
       },
       {
@@ -2119,9 +2164,9 @@
     "test_cases": [
       {
         "test_id": "E1",
-        "description": "Clear winner",
-        "call_expr": "most_frequent_word(['a', 'b', 'a'])",
-        "expected_output": "a",
+        "description": "Clear winner not alphabetically first",
+        "call_expr": "most_frequent_word(['apple', 'zoo', 'zoo', 'banana', 'zoo'])",
+        "expected_output": "zoo",
         "is_edge_case": false
       },
       {
@@ -3041,29 +3086,31 @@
     "test_cases": [
       {
         "test_id": "E1",
-        "description": "Edge: sliding window of two",
-        "call_expr": "moving_average([1, 2, 3, 4], 2)",
+        "description": "Edge: sliding window with two-decimal rounding",
+        "call_expr": "moving_average([1, 2, 4, 5], 3)",
         "expected_output": [
-          1.5,
-          2.5,
-          3.5
+          2.33,
+          3.67
         ],
         "is_edge_case": true
       },
       {
         "test_id": "E2",
-        "description": "Window equals length",
-        "call_expr": "moving_average([3, 6, 9], 3)",
+        "description": "Window equals length with two-decimal rounding",
+        "call_expr": "moving_average([1, 1, 2], 3)",
         "expected_output": [
-          6.0
+          1.33
         ],
         "is_edge_case": true
       },
       {
         "test_id": "E3",
-        "description": "k too large",
-        "call_expr": "moving_average([1, 2], 5)",
-        "expected_output": [],
+        "description": "Invalid k=0 or k too large",
+        "call_expr": "[moving_average([1, 2], 0), moving_average([1, 2], 5)]",
+        "expected_output": [
+          [],
+          []
+        ],
         "is_edge_case": true
       },
       {
