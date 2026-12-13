@@ -166,6 +166,50 @@ def load_quixbugs_suite() -> list[CodeProblem]:
         ],
     }
 
+    priority_cases: dict[str, list[tuple[list[Any], Any]]] = {
+        "find_first_in_sorted": [
+            ([[2, 4, 6, 8], 2], 0),
+            ([[5, 5, 5, 7], 5], 0),
+        ],
+        "find_in_sorted": [
+            ([[1, 3, 5, 7, 9], 7], 3),
+        ],
+        "get_factors": [
+            ([49], [7, 7]),
+            ([2], [2]),
+        ],
+        "knapsack": [
+            ([5, [[5, 10], [3, 4]]], 10),
+        ],
+        "kth": [
+            ([[5, 2, 5, 8, 5], 1], 5),
+            ([[5, 2, 5, 8, 5], 3], 5),
+            ([[5, 2, 5, 8, 5], 4], 8),
+        ],
+        "levenshtein": [
+            (["abc", "bc"], 1),
+        ],
+        "lis": [
+            ([[3, 3, 3]], 1),
+        ],
+        "next_palindrome": [
+            ([[1, 9, 9, 9, 9, 1]], [2, 0, 0, 0, 0, 2]),
+            ([[9, 9, 9]], [1, 0, 0, 1]),
+        ],
+        "next_permutation": [
+            ([[1, 2, 2]], [2, 1, 2]),
+            ([[2, 3, 1, 3, 3]], [2, 3, 3, 1, 3]),
+        ],
+        "shunting_yard": [
+            ([[8, "/", 4, "*", 2]], [8, 4, "/", 2, "*"]),
+            ([[8, "*", 4, "/", 2]], [8, 4, "*", 2, "/"]),
+        ],
+        "wrap": [
+            (["abcdefghij", 4], ["abcd", "efgh", "ij"]),
+            (["abcd", 4], ["abcd"]),
+        ],
+    }
+
     # Part 1: All 31 JSON-backed QuixBugs algorithms
     for idx, json_file in enumerate(sorted(json_dir.glob("*.json")), start=1):
         prog_name = json_file.stem
@@ -173,7 +217,7 @@ def load_quixbugs_suite() -> list[CodeProblem]:
         if not py_file.exists():
             continue
         code = _strip_trailing_doc_blocks(py_file.read_text(encoding="utf-8"))
-        raw_pairs: list[tuple[list[Any], Any]] = []
+        raw_pairs: list[tuple[list[Any], Any]] = list(priority_cases.get(prog_name, []))
         for line in json_file.read_text(encoding="utf-8").splitlines():
             if line.strip():
                 arr = json.loads(line)
@@ -183,7 +227,9 @@ def load_quixbugs_suite() -> list[CodeProblem]:
                 # Skip odd-x QuixBugs sqrt cases whose JSON expected value came from Python 2 integer `x / 2`
                 if prog_name == "sqrt" and isinstance(arr[0][0], int) and arr[0][0] % 2 != 0:
                     continue
-                raw_pairs.append((arr[0], arr[1]))
+                pair = (arr[0], arr[1])
+                if pair not in raw_pairs:
+                    raw_pairs.append(pair)
         if prog_name in extra_pads:
             raw_pairs.extend(extra_pads[prog_name])
 
@@ -305,10 +351,10 @@ def load_quixbugs_suite() -> list[CodeProblem]:
             True,
             [
                 ("Node.weighted_sp([(1, 2, 3), (2, 3, 4)], 1, 3, shortest_path_length)", 7),
-                ("Node.weighted_sp([(1, 2, 10), (1, 3, 2), (3, 2, 3)], 1, 2, shortest_path_length)", 5),
+                ("Node.weighted_sp([(1, 2, 2), (1, 3, 5), (1, 4, 20), (2, 4, 2)], 1, 4, shortest_path_length)", 4),
                 ("Node.weighted_sp([(1, 2, 5)], 1, 1, shortest_path_length)", 0),
-                ("Node.weighted_sp([(1, 2, 5)], 2, 1, shortest_path_length)", "INF"),
-                ("Node.weighted_sp([(1, 2, 1), (2, 3, 1), (3, 4, 1)], 1, 4, shortest_path_length)", 3),
+                ("Node.weighted_sp([(1, 2, 1), (2, 1, 1)], 1, 9, shortest_path_length)", "INF"),
+                ("Node.weighted_sp([(1, 2, 1), (2, 1, 1), (2, 3, 2)], 1, 3, shortest_path_length)", 3),
             ],
         ),
     ]
@@ -407,21 +453,21 @@ def load_agent_green_suite() -> list[CodeProblem]:
         (
             "normalize_td_label",
             [
-                ("normalize_td_label('1')", "1"),
-                ("normalize_td_label('APPROVED|3|Feature Envy')", "3"),
-                ("normalize_td_label('REJECTED|4|Long Method')", "4"),
+                ("normalize_td_label('```json\\n2\\n```')", "2"),
+                ("[normalize_td_label('APPROVED|3|Feature Envy 4'), normalize_td_label('approved|1|Blob 2')]", ["3", "1"]),
+                ("normalize_td_label('You are a helpful assistant. REJECTED|4|Long Method')", "4"),
                 ("normalize_td_label(None)", "0"),
-                ("normalize_td_label('Invalid label 9')", "0"),
+                ("[normalize_td_label('Invalid label 9'), normalize_td_label('')]", ["0", "0"]),
             ],
         ),
         (
             "map_ground_truth_label",
             [
-                ("map_ground_truth_label({'severity': 'none', 'smell': 'blob'})", "0"),
-                ("map_ground_truth_label({'severity': 'major', 'smell': 'blob'})", "1"),
-                ("map_ground_truth_label({'severity': 'minor', 'smell': 'data class'})", "2"),
+                ("[map_ground_truth_label({'severity': 'none', 'smell': 'blob'}), map_ground_truth_label({'severity': 'NONE', 'smell': 'Long Method'})]", ["0", "0"]),
+                ("[map_ground_truth_label({'severity': 'major', 'smell': 'blob'}), map_ground_truth_label({'severity': 'minor', 'smell': 'data class'})]", ["1", "2"]),
                 ("map_ground_truth_label({'severity': 'critical', 'smell': 'feature envy'})", "3"),
                 ("map_ground_truth_label({'severity': 'major', 'smell': 'long method'})", "4"),
+                ("[map_ground_truth_label({}), map_ground_truth_label({'severity': 'major'}), map_ground_truth_label({'severity': 'major', 'smell': 'unknown'})]", ["0", "0", "0"]),
             ],
         ),
         (
@@ -457,56 +503,139 @@ def load_agent_green_suite() -> list[CodeProblem]:
         (
             "detect_programming_language",
             [
-                ("detect_programming_language('#include <stdio.h>\\nprintf(\"hi\");')", "c"),
-                ("detect_programming_language('#include <vector>\\nstd::vector<int> v;')", "cpp"),
-                ("detect_programming_language('public class Main { System.out.println(); }')", "java"),
-                ("detect_programming_language('def foo(x):\\n    return x + 1')", "python"),
-                ("detect_programming_language('SELECT * FROM users;')", "unknown"),
+                (
+                    "[detect_programming_language(s) for s in ["
+                    "'#include <stdio.h>', 'printf(\"hi\")', 'malloc(4)', 'free(p)', 'struct Node {};', 'typedef int u32;', "
+                    "'#include <x>\\nstd::vector<int> v;', '#include <x>\\nclass Box {};', '#include <x>\\nnamespace N {}', "
+                    "'#include <x>\\ntemplate<typename T>', '#include <x>\\nnew int', '#include <x>\\ndelete p']]",
+                    ["c", "c", "c", "c", "c", "c", "cpp", "cpp", "cpp", "cpp", "cpp", "cpp"],
+                ),
+                (
+                    "[detect_programming_language(s) for s in ["
+                    "'public class Main {}', 'private int x;', 'protected void run() {}', "
+                    "'import java.util.List;', 'System.out.println(1);']]",
+                    ["java", "java", "java", "java", "java"],
+                ),
+                (
+                    "[detect_programming_language(s) for s in ["
+                    "'using System;', 'namespace MyApp {}', 'Console.WriteLine(1);']]",
+                    ["csharp", "csharp", "csharp"],
+                ),
+                (
+                    "[detect_programming_language(s) for s in ["
+                    "'function f() {}', 'var a = 1;', 'let b = 2;', 'const c = 3;', "
+                    "'document.getElementById(\"x\")', '$.get(\"/api\")', 'console.log(1)']]",
+                    ["javascript", "javascript", "javascript", "javascript", "javascript", "javascript", "javascript"],
+                ),
+                (
+                    "[detect_programming_language(s) for s in ["
+                    "'def foo(x): return x', 'import os', 'print(42)', "
+                    "'if __name__ == \"__main__\":', 'self.val = 1', 'SELECT * FROM users;']]",
+                    ["python", "python", "python", "python", "python", "unknown"],
+                ),
             ],
         ),
         (
             "analyze_dataset_languages",
             [
                 (
-                    "analyze_dataset_languages([{'func': 'def a(): pass'}, {'func': 'def b(): pass'}])",
-                    {"python": 2},
+                    "analyze_dataset_languages([{'func': s} for s in ["
+                    "'#include <stdio.h>', 'printf(\"x\")', 'malloc(4)', 'free(p)', 'struct S {};', 'typedef int T;', "
+                    "'#include <x>\\nstd::cout', '#include <x>\\nclass A', '#include <x>\\nnamespace N', "
+                    "'#include <x>\\ntemplate<class T>', '#include <x>\\nnew int', '#include <x>\\ndelete p']])",
+                    {"c": 6, "cpp": 6},
                 ),
                 (
-                    "analyze_dataset_languages([{'func': 'public class A {}'}, {'func': 'def b(): pass'}])",
-                    {"java": 1, "python": 1},
+                    "analyze_dataset_languages([{'func': s} for s in ["
+                    "'public class A {}', 'private int x;', 'protected void f() {}', "
+                    "'import java.io.*;', 'System.out.print(1);']])",
+                    {"java": 5},
                 ),
                 (
-                    "analyze_dataset_languages([{'func': '#include <stdio.h>\\nmalloc(4);'}])",
-                    {"c": 1},
+                    "analyze_dataset_languages([{'func': s} for s in ["
+                    "'using System;', 'namespace App {}', 'Console.Write(1);']])",
+                    {"csharp": 3},
                 ),
                 (
-                    "analyze_dataset_languages([{'func': 'function f() { console.log(1); }'}])",
-                    {"javascript": 1},
+                    "analyze_dataset_languages([{'func': s} for s in ["
+                    "'function f() {}', 'var a=1;', 'let b=2;', 'const c=3;', "
+                    "'document.title', '$.post()', 'console.log(1)']])",
+                    {"javascript": 7},
                 ),
                 (
-                    "analyze_dataset_languages([{'func': 'plain text'}])",
-                    {"unknown": 1},
+                    "analyze_dataset_languages([{'func': s} for s in ["
+                    "'def a(): pass', 'import re', 'print(1)', 'if __name__ == \"__main__\":', "
+                    "'self.x = 1', 'plain text']])",
+                    {"python": 5, "unknown": 1},
                 ),
             ],
         ),
         (
             "extract_code_from_response",
             [
-                ("extract_code_from_response('```python\\ndef add(a, b):\\n    return a + b\\n```')", "def add(a, b):\n    return a + b"),
-                ("extract_code_from_response('<think>reasoning</think>```python\\ndef f(): pass\\n```')", "def f(): pass"),
-                ("extract_code_from_response('```py\\ndef g(): return 1\\n```')", "def g(): return 1"),
-                ("extract_code_from_response('Here is the solution:\\ndef h(x):\\n    return x')", "def h(x):\n    return x"),
-                ("extract_code_from_response('')", ""),
+                (
+                    "[extract_code_from_response('```python\\ndef add(a, b):\\n    return a + b\\n```'), "
+                    "extract_code_from_response('<think>multi\\nline</think>  ```python\\ndef f(): pass\\n```  ')]",
+                    ["def add(a, b):\n    return a + b", "def f(): pass"],
+                ),
+                (
+                    "[extract_code_from_response('```py\\ndef g(): return 1\\n```'), "
+                    "extract_code_from_response('```json\\n{\"a\": 1}\\n```'), "
+                    "extract_code_from_response('```\\ndef bare(): return 2\\n```')]",
+                    ["def g(): return 1", '{"a": 1}', "def bare(): return 2"],
+                ),
+                (
+                    "[extract_code_from_response('To solve this:\\nThe plan:\\nThis works:\\nHere is code:\\nNote: ok\\n**Bold**\\n[1]\\nI think\\nFirst step\\nChallenge:\\nWait, no\\nLet us see\\nSo now\\nYes, ok\\nOkay:\\ndef h(x):\\n    return x'), "
+                    "extract_code_from_response('Here:\\nimport math\\nx = 1'), "
+                    "extract_code_from_response('Here:\\nfrom math import sqrt\\nclass C:\\n    pass')]",
+                    ["def h(x):\n    return x", "import math\nx = 1", "from math import sqrt\nclass C:\n    pass"],
+                ),
+                (
+                    "extract_code_from_response('   x = 42   ')",
+                    "x = 42",
+                ),
+                (
+                    "[extract_code_from_response(''), extract_code_from_response(None)]",
+                    ["", ""],
+                ),
             ],
         ),
         (
             "extract_vulnerability_decision",
             [
-                ("extract_vulnerability_decision('{\"vulnerability_detected\": true, \"analysis\": \"buffer overflow\"}')[0]", 1),
-                ("extract_vulnerability_decision('{\"vulnerability_detected\": false, \"analysis\": \"safe\"}')[0]", 0),
-                ("extract_vulnerability_decision('This code is vulnerable to SQL injection')[0]", 1),
-                ("extract_vulnerability_decision('The implementation looks clean and safe')[0]", 0),
-                ("extract_vulnerability_decision('[{\"vulnerability_detected\": true, \"reasoning\": \"xss\"}]')[0]", 1),
+                (
+                    "[extract_vulnerability_decision('{\"vulnerability_detected\": true, \"analysis\": \"buffer overflow\"}'), "
+                    "extract_vulnerability_decision('{\"vulnerability_detected\": false, \"reasoning\": \"bounds checked\"}'), "
+                    "extract_vulnerability_decision('{}')]",
+                    [[1, "buffer overflow"], [0, "bounds checked"], [0, "{}"]],
+                ),
+                (
+                    "[extract_vulnerability_decision('[{\"vulnerability_detected\": false, \"analysis\": \"ok\"}, {\"vulnerability_detected\": true, \"reasoning\": \"xss\"}]'), "
+                    "extract_vulnerability_decision('[{\"analysis\": \"all clean\"}]')]",
+                    [[1, "ok; xss"], [0, "all clean"]],
+                ),
+                (
+                    "[extract_vulnerability_decision('This code is VULNERABLE to SQLi'), "
+                    "extract_vulnerability_decision('Uses UNSAFE pointer cast'), "
+                    "extract_vulnerability_decision('Contains a Security Issue'), "
+                    "extract_vulnerability_decision('The implementation looks clean and safe')]",
+                    [
+                        [1, "This code is VULNERABLE to SQLi"],
+                        [1, "Uses UNSAFE pointer cast"],
+                        [1, "Contains a Security Issue"],
+                        [0, "The implementation looks clean and safe"],
+                    ],
+                ),
+                (
+                    "[extract_vulnerability_decision('{malformed json')[0], "
+                    "extract_vulnerability_decision('{malformed json')[1].startswith('Error parsing:'), "
+                    "extract_vulnerability_decision('[123')[0]]",
+                    [0, True, 0],
+                ),
+                (
+                    "extract_vulnerability_decision('  [{\"vulnerability_detected\": false, \"reasoning\": \"trimmed\"}]  ')",
+                    [0, "trimmed"],
+                ),
             ],
         ),
         (
@@ -514,8 +643,8 @@ def load_agent_green_suite() -> list[CodeProblem]:
             [
                 ("calculate_pair_wise_metrics([1, 0], [1, 0])", {"P-C": 100.0, "P-V": 100.0, "P-B": 100.0, "P-R": 0.0, "FPR": 0.0}),
                 ("calculate_pair_wise_metrics([0, 1], [1, 0])", {"P-C": 0.0, "P-V": 0.0, "P-B": 0.0, "P-R": 100.0, "FPR": 100.0}),
-                ("calculate_pair_wise_metrics([1, 1], [1, 0])", {"P-C": 50.0, "P-V": 100.0, "P-B": 0.0, "P-R": 50.0, "FPR": 100.0}),
-                ("calculate_pair_wise_metrics([0, 0], [1, 0])", {"P-C": 50.0, "P-V": 0.0, "P-B": 100.0, "P-R": 50.0, "FPR": 0.0}),
+                ("calculate_pair_wise_metrics([1, 0], [1, 1])", {"P-C": 50.0, "P-V": 50.0, "P-B": 0.0, "P-R": 50.0, "FPR": 0.0}),
+                ("calculate_pair_wise_metrics([1, 0], [0, 0])", {"P-C": 50.0, "P-V": 0.0, "P-B": 50.0, "P-R": 50.0, "FPR": 50.0}),
                 ("calculate_pair_wise_metrics([1, 0, 1, 0], [1, 0, 0, 0])", {"P-C": 75.0, "P-V": 100.0, "P-B": 66.666667, "P-R": 25.0, "FPR": 33.333333}),
             ],
         ),
@@ -538,18 +667,43 @@ def load_agent_green_suite() -> list[CodeProblem]:
     return problems
 
 
+def _extract_cleanvul_method(analyzer_src: str, target_method: str, keep_attr: str) -> str:
+    """Extract FunctionTestAnalyzer keeping only the state and method relevant to `target_method`."""
+    tree = ast.parse(analyzer_src.split("if __name__")[0])
+    lines = analyzer_src.splitlines()
+    kept_class_parts: list[str] = ["import re\n\n\nclass FunctionTestAnalyzer:"]
+    for node in tree.body:
+        if isinstance(node, ast.ClassDef) and node.name == "FunctionTestAnalyzer":
+            for item in node.body:
+                if isinstance(item, ast.FunctionDef) and item.name == "__init__":
+                    kept_class_parts.append("    def __init__(self):")
+                    for stmt in item.body:
+                        if (
+                            isinstance(stmt, ast.Assign)
+                            and len(stmt.targets) == 1
+                            and isinstance(stmt.targets[0], ast.Attribute)
+                            and stmt.targets[0].attr == keep_attr
+                        ):
+                            seg = "\n".join(lines[stmt.lineno - 1 : stmt.end_lineno])
+                            kept_class_parts.append(seg)
+                elif isinstance(item, ast.FunctionDef) and item.name == target_method:
+                    seg = "\n".join(lines[item.lineno - 1 : item.end_lineno])
+                    kept_class_parts.append("\n" + seg)
+    return "\n".join(kept_class_parts).strip() + "\n"
+
+
 def load_cleanvul_suite() -> list[CodeProblem]:
     """Load 5 clean standalone Python methods from CleanVul-main, each with 5 test cases."""
     analyzer_path = CLEANVUL_DIR / "src" / "test_related_identifier.py"
     analyzer_src = analyzer_path.read_text(encoding="utf-8")
 
     is_test_fn_code = (
-        analyzer_src.split("if __name__")[0].strip()
+        _extract_cleanvul_method(analyzer_src, "is_test_function", "function_patterns")
         + "\n\ndef is_test_function_check(code: str) -> bool:\n"
         + "    return FunctionTestAnalyzer().is_test_function(code)\n"
     )
     is_test_file_code = (
-        analyzer_src.split("if __name__")[0].strip()
+        _extract_cleanvul_method(analyzer_src, "is_test_file", "test_indicators")
         + "\n\ndef is_test_file_check(filename: str) -> bool:\n"
         + "    return FunctionTestAnalyzer().is_test_file(filename)\n"
     )
@@ -584,25 +738,78 @@ def load_cleanvul_suite() -> list[CodeProblem]:
         "    return str(PurePosixPath(destination).joinpath(*clean_parts))\n"
     )
 
-    specs: list[tuple[str, str, list[tuple[str, Any]]]] = [
+    traversal_setup = (
+        "def _check_export_path(fn, dest, rel):\n"
+        "    try:\n"
+        "        return fn(dest, rel)\n"
+        "    except ValueError as exc:\n"
+        "        return f'RAISED:{exc}'\n"
+    )
+
+    specs: list[tuple[str, str, str, list[tuple[str, Any]]]] = [
         (
             "is_test_function_check",
             is_test_fn_code,
+            "",
             [
-                ("is_test_function_check('def test_login():\\n    assert True')", True),
-                ("is_test_function_check('@Test\\npublic void testAdd() {}')", True),
-                ("is_test_function_check('TEST(Suite, Case) {}')", True),
-                ("is_test_function_check('def calculate_total(items):\\n    return sum(items)')", False),
-                ("is_test_function_check('public int add(int a, int b) { return a + b; }')", False),
+                (
+                    "[is_test_function_check(s) for s in ["
+                    "'@Test\\npublic void testAdd() {}', "
+                    "'@Before\\npublic void setUp() {}', "
+                    "'@After\\npublic void tearDown() {}', "
+                    "'@BeforeEach\\nvoid initEach() {}', "
+                    "'@AfterEach\\nvoid cleanEach() {}', "
+                    "'public int add(int a, int b) { return a + b; }']]",
+                    [True, True, True, True, True, False],
+                ),
+                (
+                    "[is_test_function_check(s) for s in ["
+                    "'TEST(Suite, Case) {}', "
+                    "'TEST_F(FixtureSuite, Case) {}', "
+                    "'TEST_P(ParamSuite, Case) {}', "
+                    "'int compute(int x) { return x * 2; }']]",
+                    [True, True, True, False],
+                ),
+                (
+                    "[is_test_function_check(s) for s in ["
+                    "'[Test]\\npublic void CheckA() {}', "
+                    "'[TestCase]\\npublic void CheckCase() {}', "
+                    "'[TestMethod]\\npublic void CheckB() {}', "
+                    "'[Fact]\\npublic void CheckC() {}', "
+                    "'[Theory]\\npublic void CheckD() {}', "
+                    "'public void ProcessOrder() {}']]",
+                    [True, True, True, True, True, False],
+                ),
+                (
+                    "[is_test_function_check(s) for s in ["
+                    "\"test('adds', () => {})\", "
+                    "\"it('works', function() {})\", "
+                    "\"describe('suite', () => {})\", "
+                    "\"beforeEach(() => {})\", "
+                    "\"afterEach(function() {})\", "
+                    "\"function formatPrice(x) { return x; }\"]]",
+                    [True, True, True, True, True, False],
+                ),
+                (
+                    "[is_test_function_check(s) for s in ["
+                    "'def test_login():\\n    assert True', "
+                    "'@pytest.mark.slow\\ndef check_mark():\\n    pass', "
+                    "'@unittest.skip\\ndef check_unit():\\n    pass', "
+                    "'@pytest.fixture\\ndef db_conn():\\n    pass', "
+                    "'@pytest.parametrize(\"x\", [1]) def check_param(x):\\n    pass', "
+                    "'def calculate_total(items):\\n    return sum(items)']]",
+                    [True, True, True, True, True, False],
+                ),
             ],
         ),
         (
             "is_test_file_check",
             is_test_file_code,
+            "",
             [
                 ("is_test_file_check('test_calculator.py')", True),
                 ("is_test_file_check('CalculatorTest.java')", True),
-                ("is_test_file_check('calculator_test.cpp')", True),
+                ("is_test_file_check('calculator_test')", True),
                 ("is_test_file_check('calculator.py')", False),
                 ("is_test_file_check('main_service.py')", False),
             ],
@@ -610,6 +817,7 @@ def load_cleanvul_suite() -> list[CodeProblem]:
         (
             "prepare_linkifier_pattern",
             prepare_linkifier_code,
+            "",
             [
                 (
                     "prepare_linkifier_pattern('#(?P<id>[0-9]+)')",
@@ -636,29 +844,35 @@ def load_cleanvul_suite() -> list[CodeProblem]:
         (
             "escape_link",
             escape_link_code,
+            "",
             [
-                ("escape_link('https://example.com/a?x=1')", "https://example.com/a?x=1"),
-                ("escape_link('javascript:alert(1)')", ""),
-                ("escape_link('  JAVASCRIPT:alert(1)  ')", ""),
-                ("escape_link('jav\\tascript:alert(1)')", ""),
-                ("escape_link('https://example.com/\"quote\"')", "https://example.com/&quot;quote&quot;"),
+                ("escape_link('https://example.com/a?x=1&y=2')", "https://example.com/a?x=1&amp;y=2"),
+                ("[escape_link('javascript:alert(1)'), escape_link('  JAV\\tASCRIPT:alert(1)  ')]", ["", ""]),
+                ("[escape_link('vbscript:msgbox(1)'), escape_link('\\x00data:text/html,<h1>x</h1>\\x1a')]", ["", ""]),
+                ("escape_link('https://example.com/\"quote\"/\\'single\\'')", "https://example.com/&quot;quote&quot;/&#x27;single&#x27;"),
+                ("escape_link('mailto:security@example.org')", "mailto:security@example.org"),
             ],
         ),
         (
             "resolve_safe_export_path",
             safe_join_path_code,
+            traversal_setup,
             [
                 ("resolve_safe_export_path('/var/www', 'schedule/')", "/var/www/schedule/index.html"),
                 ("resolve_safe_export_path('/var/www', '/talk/101.html')", "/var/www/talk/101.html"),
                 ("resolve_safe_export_path('/var/www', '/')", "/var/www/index.html"),
-                ("resolve_safe_export_path('/export', 'assets/app.css')", "/export/assets/app.css"),
-                ("resolve_safe_export_path('/export', './index.html')", "/export/index.html"),
+                ("resolve_safe_export_path('/export', './assets/my app.css')", "/export/assets/my app.css"),
+                (
+                    "[_check_export_path(resolve_safe_export_path, '/var/www', '/../etc/passwd'), "
+                    "_check_export_path(resolve_safe_export_path, '/var/www', 'docs/../../secret.txt')]",
+                    ["RAISED:Path traversal detected", "RAISED:Path traversal detected"],
+                ),
             ],
         ),
     ]
 
     problems: list[CodeProblem] = []
-    for idx, (fn_name, code, call_pairs) in enumerate(specs, start=1):
+    for idx, (fn_name, code, setup_code, call_pairs) in enumerate(specs, start=1):
         problems.append(
             CodeProblem(
                 problem_id=f"CLNVUL-{idx:03d}",
@@ -667,7 +881,7 @@ def load_cleanvul_suite() -> list[CodeProblem]:
                 function_name=fn_name,
                 description=f"Clean fixed Python function `{fn_name}` from CleanVul.",
                 clean_code=code,
-                test_cases=_make_tests(fn_name, call_pairs),
+                test_cases=_make_tests(fn_name, call_pairs, setup_code=setup_code),
             )
         )
     return problems
