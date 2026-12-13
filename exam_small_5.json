@@ -67,8 +67,8 @@
     "test_cases": [
       {
         "test_id": "E1",
-        "description": "Usage below 50.0 threshold",
-        "call_expr": "compute_throttled_bill([10.0, 15.0, 5.0])",
+        "description": "Usage below 50.0 threshold including fractional sub-unit usage",
+        "call_expr": "compute_throttled_bill([10.0, 14.5, 5.0, 0.5])",
         "expected_output": 30.0,
         "is_edge_case": false
       },
@@ -134,19 +134,28 @@
       },
       {
         "test_id": "E2",
-        "description": "n exceeds player count",
-        "call_expr": "top_n_players([('dan', 5), ('eve', 15)], 4)",
+        "description": "n exceeds player count and singleton n=1 leader",
+        "call_expr": "[top_n_players([('dan', 5), ('eve', 15)], 4), top_n_players([('dan', 5), ('eve', 15)], 1)]",
         "expected_output": [
-          "eve",
-          "dan"
+          [
+            "eve",
+            "dan"
+          ],
+          [
+            "eve"
+          ]
         ],
         "is_edge_case": false
       },
       {
         "test_id": "E3",
-        "description": "n=0 returns empty list",
-        "call_expr": "top_n_players([('alice', 10)], 0)",
-        "expected_output": [],
+        "description": "Empty scores, n=0, or negative n returns empty list",
+        "call_expr": "[top_n_players([('alice', 10), ('bob', 20)], 0), top_n_players([('alice', 10), ('bob', 20)], -1), top_n_players([], 2)]",
+        "expected_output": [
+          [],
+          [],
+          []
+        ],
         "is_edge_case": false
       },
       {
@@ -286,32 +295,49 @@
     "test_cases": [
       {
         "test_id": "E1",
-        "description": "Span across first two blocks",
-        "call_expr": "reserve_memory_blocks([64, 128, 256], 100)",
+        "description": "Span across first two blocks leaving unit remainder",
+        "call_expr": "reserve_memory_blocks([64, 128, 256], 65)",
         "expected_output": [
           0,
-          92,
+          127,
           256
         ],
         "is_edge_case": false
       },
       {
         "test_id": "E2",
-        "description": "Fit inside first block",
-        "call_expr": "reserve_memory_blocks([128, 64], 32)",
+        "description": "Fit inside first block including exact block match and unit request",
+        "call_expr": "[reserve_memory_blocks([128, 64], 32), reserve_memory_blocks([128, 64], 1), reserve_memory_blocks([32, 64], 32)]",
         "expected_output": [
-          96,
-          64
+          [
+            96,
+            64
+          ],
+          [
+            127,
+            64
+          ],
+          [
+            0,
+            64
+          ]
         ],
         "is_edge_case": false
       },
       {
         "test_id": "E3",
-        "description": "Zero allocation request",
-        "call_expr": "reserve_memory_blocks([32, 64], 0)",
+        "description": "Non-positive allocation or empty block pool leaves blocks untouched",
+        "call_expr": "[reserve_memory_blocks([32, 64], 0), reserve_memory_blocks([32, 64], -8), reserve_memory_blocks([], 16)]",
         "expected_output": [
-          32,
-          64
+          [
+            32,
+            64
+          ],
+          [
+            32,
+            64
+          ],
+          []
         ],
         "is_edge_case": false
       },
