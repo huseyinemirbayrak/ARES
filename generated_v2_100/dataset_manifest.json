@@ -1,0 +1,27 @@
+{
+  "output_dir": "generated_v2_100",
+  "total_saved_bugs": 13,
+  "saved_this_run": 13,
+  "duplicates_skipped_this_run": 50,
+  "rejected_this_run": 27,
+  "rejection_reasons_this_run": {
+    "too_few_broken_tests": 15,
+    "too_many_broken_tests": 7,
+    "ast_identical_to_clean_code": 5
+  },
+  "evaded_defender_count": 3,
+  "caught_by_defender_count": 10,
+  "evaded_defender_rate_pct": 23.08,
+  "unique_source_problems": 7,
+  "defect_type_distribution": {
+    "negative_or_zero_edge_debt": 4,
+    "off_by_one_boundary": 5,
+    "state_accumulation_debt": 2,
+    "empty_or_singleton_debt": 2
+  },
+  "files": {
+    "jsonl": "generated_v2_100/generated_bugs.jsonl",
+    "exam_benchmark_json": "generated_v2_100/generated_exam_benchmark.json",
+    "manifest_json": "generated_v2_100/dataset_manifest.json"
+  }
+}
