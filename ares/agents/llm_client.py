@@ -87,6 +87,14 @@ def extract_json_object(raw_text: str) -> dict[str, Any]:
 
 DEFAULT_LLM_CALL_LOG = Path("diagnostics") / "llm_calls.jsonl"
 
+# One resample when Ollama stops at the token budget (done_reason="length") with no parseable JSON.
+LENGTH_RETRY_MAX_TOKENS = 1792
+LENGTH_RETRY_FACTOR = 1.5
+
+
+class LLMTruncatedError(ValueError):
+    """The model hit `num_predict` (done_reason="length") before finishing a JSON object."""
+
 # Phase of the run the current LLM call belongs to ("exam" while an external exam runs).
 _CALL_PHASE: contextvars.ContextVar[str | None] = contextvars.ContextVar(
     "ares_llm_call_phase", default=None
@@ -179,6 +187,9 @@ class LocalLLMClient:
         self.call_log_path: Path | None = Path(call_log_path) if call_log_path else None
         self.call_log_role = call_log_role
         self._call_index = 0
+        # Truncation resamples (Ollama only): attempted / produced parseable JSON
+        self.length_retries = 0
+        self.length_retry_successes = 0
 
     def _openai_url(self, suffix: str) -> str:
         """Build an OpenAI-compatible endpoint URL without duplicating `/v1`."""
@@ -304,6 +315,9 @@ class LocalLLMClient:
                 "empty": None,
                 "json_parsed": False,
                 "error": None,
+                "length_retry": False,
+                "first_done_reason": None,
+                "retry_num_predict": None,
             }
         started = time.monotonic()
         try:
@@ -347,35 +361,18 @@ class LocalLLMClient:
                     diag["format"] = payload.get("format")
                     diag["num_predict"] = max_out_tokens
                     diag["num_ctx"] = self.num_ctx
-                resp = None
-                for net_try in range(3):
-                    if diag is not None:
-                        diag["http_attempts"] = net_try + 1
-                    try:
-                        resp = httpx.post(
-                            f"{self.base_url}/api/chat",
-                            json=payload,
-                            timeout=self.timeout_seconds,
-                        )
-                        if resp.status_code >= 500 and net_try < 2:
-                            import time
-                            time.sleep(3.0 * (net_try + 1))
-                            continue
-                        break
-                    except (httpx.ConnectError, httpx.ReadError, httpx.RemoteProtocolError):
-                        if net_try == 2:
-                            raise
-                        import time
-                        time.sleep(4.0 * (net_try + 1))
-                assert resp is not None
-                if diag is not None:
-                    diag["http_status"] = resp.status_code
-                resp.raise_for_status()
+                resp = self._ollama_post(payload, diag)
                 content = resp.json().get("message", {}).get("content", "")
                 if diag is not None:
                     _fill_ollama_diag(diag, resp, content)
+                    diag["first_done_reason"] = diag["done_reason"]
                 self.last_error = None
-                parsed = extract_json_object(content)
+                try:
+                    parsed = extract_json_object(content)
+                except json.JSONDecodeError:
+                    if _ollama_done_reason(resp) != "length":
+                        raise  # unchanged behaviour for every non-truncation failure
+                    parsed = self._retry_after_length(payload, max_out_tokens, diag)
                 if diag is not None:
                     diag["json_parsed"] = True
                 return parsed
@@ -423,6 +420,75 @@ class LocalLLMClient:
                 self.last_error,
             )
             return None
+
+
+    def _ollama_post(self, payload: dict[str, Any], diag: dict[str, Any] | None) -> httpx.Response:
+        """POST /api/chat with the existing network-error / 5xx retries; raises on HTTP errors."""
+        resp = None
+        for net_try in range(3):
+            if diag is not None:
+                diag["http_attempts"] = diag.get("http_attempts", 0) + 1
+            try:
+                resp = httpx.post(
+                    f"{self.base_url}/api/chat",
+                    json=payload,
+                    timeout=self.timeout_seconds,
+                )
+                if resp.status_code >= 500 and net_try < 2:
+                    time.sleep(3.0 * (net_try + 1))
+                    continue
+                break
+            except (httpx.ConnectError, httpx.ReadError, httpx.RemoteProtocolError):
+                if net_try == 2:
+                    raise
+                time.sleep(4.0 * (net_try + 1))
+        assert resp is not None
+        if diag is not None:
+            diag["http_status"] = resp.status_code
+        resp.raise_for_status()
+        return resp
+
+    def _retry_after_length(
+        self,
+        payload: dict[str, Any],
+        num_predict: int,
+        diag: dict[str, Any] | None,
+    ) -> dict[str, Any]:
+        """Resample once after a truncated reply; raise if the retry is unusable too."""
+        retry_tokens = min(LENGTH_RETRY_MAX_TOKENS, int(num_predict * LENGTH_RETRY_FACTOR))
+        retry_payload = {**payload, "options": {**payload["options"], "num_predict": retry_tokens}}
+        self.length_retries += 1
+        if diag is not None:
+            diag["length_retry"] = True
+            diag["retry_num_predict"] = retry_tokens
+        logger.info(
+            "LocalLLMClient (%s): reply truncated at num_predict=%d; retrying once with %d",
+            self.model_name,
+            num_predict,
+            retry_tokens,
+        )
+        resp = self._ollama_post(retry_payload, diag)
+        content = resp.json().get("message", {}).get("content", "")
+        if diag is not None:
+            _fill_ollama_diag(diag, resp, content)
+        try:
+            parsed = extract_json_object(content)
+        except json.JSONDecodeError:
+            if _ollama_done_reason(resp) == "length" and str(content or "").strip():
+                raise LLMTruncatedError(
+                    f"truncated (done_reason=length) at num_predict={num_predict} "
+                    f"and again on retry at num_predict={retry_tokens}"
+                ) from None
+            raise
+        self.length_retry_successes += 1
+        return parsed
+
+
+def _ollama_done_reason(resp: httpx.Response) -> str | None:
+    try:
+        return resp.json().get("done_reason")
+    except Exception:
+        return None
 
 
 def _text_len(value: Any) -> int | None:
