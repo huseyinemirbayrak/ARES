@@ -11,6 +11,7 @@ from typing import Any
 
 from ares.agents.attacker import AttackerAgent
 from ares.agents.defender import DefenderAgent
+from ares.agents.llm_client import llm_call_phase
 from ares.memory.cognee_memory import CogneeMemoryManager
 from ares.models import CodeProblem, ExamResult
 from ares.referee.deterministic_referee import DeterministicReferee
@@ -41,6 +42,21 @@ class ExternalExamEvaluator:
         defender_elo: float,
     ) -> ExamResult:
         """Evaluate Attacker and Defender on all unseen exam problems using current Cognee memory."""
+        # Tag LLM calls made during the exam (only visible with --log-llm-calls)
+        with llm_call_phase("exam"):
+            return self._run_exam(
+                after_turn, attacker, defender, memory, attacker_elo, defender_elo
+            )
+
+    def _run_exam(
+        self,
+        after_turn: int,
+        attacker: AttackerAgent,
+        defender: DefenderAgent,
+        memory: CogneeMemoryManager,
+        attacker_elo: float,
+        defender_elo: float,
+    ) -> ExamResult:
         exam_id = f"EXAM_TURN_{after_turn:03d}"
         valid_attacks = 0
         total_broken_by_attacker = 0
