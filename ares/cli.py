@@ -23,7 +23,7 @@ from rich.table import Table
 
 from ares.agents.attacker import AttackerAgent
 from ares.agents.defender import DefenderAgent
-from ares.agents.llm_client import LocalLLMClient, infer_llm_provider
+from ares.agents.llm_client import DEFAULT_LLM_CALL_LOG, LocalLLMClient, infer_llm_provider
 from ares.datasets.adapter import PlugAndPlayDatasetAdapter
 from ares.datasets.bug_collector import GeneratedBugDatasetStore
 from ares.datasets.loader import load_problems
@@ -275,6 +275,17 @@ def build_parser(cfg: dict[str, Any] | None = None) -> argparse.ArgumentParser:
         type=float,
         default=float(llm_cfg.get("timeout_seconds", 60.0)),
         help="HTTP timeout in seconds for each LLM call (default from game_config.yaml: 60.0)",
+    )
+    parser.add_argument(
+        "--log-llm-calls",
+        nargs="?",
+        const=str(DEFAULT_LLM_CALL_LOG),
+        default=None,
+        metavar="PATH",
+        help=(
+            "Append one JSON line per LLM call (role, sizes, done_reason, token counts, "
+            f"duration; never prompt text) to PATH (default when given: {DEFAULT_LLM_CALL_LOG}). Off by default."
+        ),
     )
     parser.add_argument(
         "--num-ctx",
@@ -729,6 +740,8 @@ def main(argv: list[str] | None = None) -> int:
             timeout_seconds=args.llm_timeout,
             api_key=args.api_key,
             num_ctx=args.num_ctx,
+            call_log_path=args.log_llm_calls,
+            call_log_role="attacker",
         )
         defender_llm = LocalLLMClient(
             provider=defender_provider,
@@ -739,6 +752,8 @@ def main(argv: list[str] | None = None) -> int:
             timeout_seconds=args.llm_timeout,
             api_key=args.api_key,
             num_ctx=args.num_ctx,
+            call_log_path=args.log_llm_calls,
+            call_log_role="defender",
         )
 
         attacker = AttackerAgent(
