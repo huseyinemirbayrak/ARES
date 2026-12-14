@@ -183,3 +183,21 @@ uv run python run_ares.py --turns 100 --exam-interval 50 --fresh-memory --memory
 
 `off` needs an empty store (use `--fresh-memory` or a new `--memory-dir`; `--import-memory` is refused),
 and `--resume` refuses to continue a run with the other memory mode.
+
+## Exam statistics: paired bootstrap + McNemar
+
+`scripts/bootstrap_report.py` reads only `<run>/external_exams.json` and writes one markdown report.
+For each run it pairs the first and last exam problem by problem (a missing middle exam is fine) and
+reports, for full repair, bug detection, classification and attacker valid-bug rate: first, last,
+difference, 95% bootstrap interval, gains/losses and exact McNemar p. With several runs it adds the
+difference-in-differences against the control (`off`, else the last run). An interval that contains 0
+is "kanıtlanamadı", otherwise "anlamlı".
+
+```bash
+uv run python scripts/bootstrap_report.py --runs on=outputs_mm_on_100 off=outputs_mm_off_100 \
+    --seed 42 --resamples 10000 --out bootstrap_report.md \
+    --compare-report reports/04_memory_mode_100/report_memory_on_vs_off.md   # optional consistency check
+```
+
+`--compare-report` checks the exam rates, repair gains/losses and exam p-value of an existing ON vs OFF
+report and adds a `TUTARSIZLIK` section if anything differs.
