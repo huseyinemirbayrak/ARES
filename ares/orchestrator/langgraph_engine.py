@@ -93,6 +93,8 @@ class ARESLangGraphOrchestrator:
         self._stopped = False
         self._max_turns = 0
         self._progress: dict[str, Any] = {}
+        # Offset so llm_length_retr* counters cover the whole run (resumed runs included)
+        self._length_retry_offset = (0, 0)
 
         self.graph = self._build_langgraph()
 
@@ -427,7 +429,48 @@ class ARESLangGraphOrchestrator:
             self._stop_event.set()
         return self._stop_event.is_set()
 
+    def _llm_clients(self) -> list[Any]:
+        """Distinct LLM clients of both agents (they may share one client)."""
+        clients: dict[int, Any] = {}
+        for agent in (self.attacker, self.defender):
+            client = getattr(agent, "llm_client", None)
+            if client is not None:
+                clients[id(client)] = client
+        return list(clients.values())
+
+    def _client_length_retry_totals(self) -> tuple[int, int]:
+        retries = successes = 0
+        for client in self._llm_clients():
+            r = getattr(client, "length_retries", 0)
+            ok = getattr(client, "length_retry_successes", 0)
+            retries += r if isinstance(r, int) else 0
+            successes += ok if isinstance(ok, int) else 0
+        return retries, successes
+
+    def _llm_length_retry_counters(self) -> dict[str, int]:
+        """Truncation resamples (done_reason=length) and how many produced parseable JSON."""
+        retries, successes = self._client_length_retry_totals()
+        return {
+            "llm_length_retries": self._length_retry_offset[0] + retries,
+            "llm_length_retry_successes": self._length_retry_offset[1] + successes,
+        }
+
+    def _reset_length_retry_offset(self, resume: bool) -> None:
+        """Count from 0 for a new run; continue the previous progress.json totals on --resume."""
+        prev_retries = prev_successes = 0
+        path = self.output_dir / "progress.json"
+        if resume and path.exists():
+            try:
+                prev = json.loads(path.read_text(encoding="utf-8"))
+                prev_retries = int(prev.get("llm_length_retries", 0) or 0)
+                prev_successes = int(prev.get("llm_length_retry_successes", 0) or 0)
+            except (ValueError, AttributeError, TypeError):
+                pass
+        now_retries, now_successes = self._client_length_retry_totals()
+        self._length_retry_offset = (prev_retries - now_retries, prev_successes - now_successes)
+
     def _write_progress(self, status: str) -> None:
+        self._progress.update(self._llm_length_retry_counters())
         self._progress["status"] = status
         self._progress["updated_at"] = datetime.now(timezone.utc).isoformat()
         self._atomic_write_text(
@@ -543,6 +586,7 @@ class ARESLangGraphOrchestrator:
             "attacker_llm_failures": 0,
         }
 
+        self._reset_length_retry_offset(resume)
         if resume:
             prev_mode = self._previous_memory_mode()
             if prev_mode is not None and prev_mode != self.memory_mode:
@@ -826,6 +870,7 @@ class ARESLangGraphOrchestrator:
             "draws": final_state.get("draws", 0),
             "rejected_attacks": final_state.get("rejected_attacks", rejected_turns),
             "attacker_llm_failures": final_state.get("attacker_llm_failures", llm_failure_turns),
+            **self._llm_length_retry_counters(),
             "defended_turns": n_defended,
             "attacker_final_elo": final_state.get("attacker_elo", self.initial_elo),
             "defender_final_elo": final_state.get("defender_elo", self.initial_elo),
