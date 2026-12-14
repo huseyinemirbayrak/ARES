@@ -1,0 +1,537 @@
+[
+  {
+    "problem_id": "GEN-MLCQ-TD-001",
+    "title": "Maximum Contiguous Telemetry Delta (Kadane Variant)",
+    "mlcq_category": "MLCQ: Boundary & Initialization Debt (Blob/Complex Method)",
+    "severity": "major",
+    "function_name": "max_subarray_sum",
+    "description": "Compute the maximum sum of any contiguous non-empty subarray, returning 0 only if the input list is empty.",
+    "clean_code": "def max_subarray_sum(nums: list[int]) -> int:\n    if not nums:\n        return 0\n    best = nums[0]\n    curr = nums[0]\n    for x in nums[1:]:\n        curr = max(x, curr + x)\n        best = max(best, curr)\n    return best\n",
+    "test_cases": [
+      {
+        "test_id": "T1",
+        "description": "Standard mixed positive and negative integers",
+        "call_expr": "max_subarray_sum([-2, 1, -3, 4, -1, 2, 1, -5, 4])",
+        "expected_output": 6,
+        "is_edge_case": false,
+        "setup_code": ""
+      },
+      {
+        "test_id": "T2",
+        "description": "All positive integers",
+        "call_expr": "max_subarray_sum([1, 2, 3, 4])",
+        "expected_output": 10,
+        "is_edge_case": false,
+        "setup_code": ""
+      },
+      {
+        "test_id": "T3",
+        "description": "Single positive element",
+        "call_expr": "max_subarray_sum([7])",
+        "expected_output": 7,
+        "is_edge_case": false,
+        "setup_code": ""
+      },
+      {
+        "test_id": "T4",
+        "description": "Edge case: All negative integers (must return largest negative, not 0)",
+        "call_expr": "max_subarray_sum([-8, -3, -6, -2, -5])",
+        "expected_output": -2,
+        "is_edge_case": true,
+        "setup_code": ""
+      },
+      {
+        "test_id": "T5",
+        "description": "Edge case: Empty list returns 0",
+        "call_expr": "max_subarray_sum([])",
+        "expected_output": 0,
+        "is_edge_case": true,
+        "setup_code": ""
+      }
+    ],
+    "candidate_mutations": [
+      {
+        "mutation_id": "GEN-0001_4bbe1479",
+        "defect_type": "negative_or_zero_edge_debt",
+        "strategy_name": "Initialize `best = 0` instead of `best = nums[0]`, assuming at least one positive value exists to surpass zero. This causes failure when all elements are negative.",
+        "targeted_edge_case": "All-negative integer arrays (e.g., [-8, -3, -6]) where the maximum subarray sum is a negative number",
+        "mutated_code": "def max_subarray_sum(nums: list[int]) -> int:\n    if not nums:\n        return 0\n    best = 0\n    curr = nums[0]\n    for x in nums[1:]:\n        curr = max(x, curr + x)\n        best = max(best, curr)\n    return best",
+        "explanation": "Standard tests (T1, T2, T3) contain positive sums greater than 0, so `max(0, positive)` returns the correct positive sum. Empty list (T5) is handled by the guard clause. Only the all-negative test (T4) fails because the algorithm initializes `best` to 0 and never updates it with a negative value, returning 0 instead of -2.",
+        "expected_broken_count": 2
+      },
+      {
+        "mutation_id": "GEN-0006_05dc88d9",
+        "defect_type": "negative_or_zero_edge_debt",
+        "strategy_name": "Add a post-processing check that incorrectly zeroes out the result for non-empty arrays where the maximum subarray sum is negative.",
+        "targeted_edge_case": "All-negative array inputs (e.g., [-8, -3, -6, -2, -5])",
+        "mutated_code": "def max_subarray_sum(nums: list[int]) -> int:\n    if not nums:\n        return 0\n    best = nums[0]\n    curr = nums[0]\n    for x in nums[1:]:\n        curr = max(x, curr + x)\n        best = max(best, curr)\n    if len(nums) > 1 and best < 0:\n        return 0\n    return best",
+        "explanation": "T1-T3 pass because their maximum subarray sums are positive. T5 passes because of the explicit empty check. T4 fails because the algorithm correctly calculates -2 as the max contiguous sum for all-negative inputs, but the injected `if len(nums) > 1 and best < 0: return 0` condition triggers (length > 1 and result is negative), incorrectly returning 0 instead of -2.",
+        "expected_broken_count": 1
+      },
+      {
+        "mutation_id": "GEN-0007_0a2099ab",
+        "defect_type": "negative_or_zero_edge_debt",
+        "strategy_name": "Add a post-loop guard clause that resets the result to 0 if the computed maximum is negative and the list had more than one element. This exploits the assumption in some naive implementations that 'empty' or 'all-negative' results should be clamped to zero, while standard Kadane's algorithm correctly returns the least negative value for non-empty inputs.",
+        "targeted_edge_case": "Single-element negative list (e.g., [-5]) or all-negative lists with length > 1 (e.g., [-8, -3] which sums to -8 but returns 0)",
+        "mutated_code": "def max_subarray_sum(nums: list[int]) -> int:\n    if not nums:\n        return 0\n    best = nums[0]\n    curr = nums[0]\n    for x in nums[1:]:\n        curr = max(x, curr + x)\n        best = max(best, curr)\n    if best < 0 and len(nums) > 1:\n        return 0\n    return best",
+        "explanation": "T1, T2, T3 (nominal/all-positive/single-positive) pass because their max sums are positive. T5 (empty list) passes due to the initial guard clause. T4 fails because for input [-8, -3, -6, -2, -5], the correct Kadane result is -2 (the largest single element), but the injected code checks `if best < 0 and len(nums) > 1` and incorrectly returns 0.",
+        "expected_broken_count": 1
+      }
+    ]
+  },
+  {
+    "problem_id": "GEN-MLCQ-TD-004",
+    "title": "Tiered Invoice Discount & Precision Aggregator",
+    "mlcq_category": "MLCQ: Numeric Precision & Threshold Boundary Debt",
+    "severity": "major",
+    "function_name": "calculate_net_invoice",
+    "description": "Sum positive item prices (ignoring <= 0 refund markers), apply 10% discount if subtotal >= 100.0, and round to 2 decimal places.",
+    "clean_code": "def calculate_net_invoice(prices: list[float]) -> float:\n    if not prices:\n        return 0.0\n    subtotal = sum(p for p in prices if p > 0)\n    if subtotal >= 100.0:\n        subtotal *= 0.9\n    return round(subtotal, 2)\n",
+    "test_cases": [
+      {
+        "test_id": "T1",
+        "description": "Standard order below discount threshold",
+        "call_expr": "calculate_net_invoice([25.0, 30.5, 14.5])",
+        "expected_output": 70.0,
+        "is_edge_case": false,
+        "setup_code": ""
+      },
+      {
+        "test_id": "T2",
+        "description": "Large order well above 100.0 threshold",
+        "call_expr": "calculate_net_invoice([60.0, 80.0, 60.0])",
+        "expected_output": 180.0,
+        "is_edge_case": false,
+        "setup_code": ""
+      },
+      {
+        "test_id": "T3",
+        "description": "Empty cart returns 0.0",
+        "call_expr": "calculate_net_invoice([])",
+        "expected_output": 0.0,
+        "is_edge_case": false,
+        "setup_code": ""
+      },
+      {
+        "test_id": "T4",
+        "description": "Edge case: Exact 100.0 threshold receives 10% discount",
+        "call_expr": "calculate_net_invoice([40.0, 60.0])",
+        "expected_output": 90.0,
+        "is_edge_case": true,
+        "setup_code": ""
+      },
+      {
+        "test_id": "T5",
+        "description": "Edge case: Negative refund markers ignored & precision rounded to 2 decimals",
+        "call_expr": "calculate_net_invoice([33.333, -10.0, 33.333])",
+        "expected_output": 66.67,
+        "is_edge_case": true,
+        "setup_code": ""
+      }
+    ],
+    "candidate_mutations": [
+      {
+        "mutation_id": "GEN-0002_7635e8fa",
+        "defect_type": "off_by_one_boundary",
+        "strategy_name": "Changed the discount condition from `>= 100.0` to `> 100.0`, causing the exact 100.0 case to miss the discount.",
+        "targeted_edge_case": "Exact threshold value (subtotal == 100.0) and values slightly above/below due to precision.",
+        "mutated_code": "def calculate_net_invoice(prices: list[float]) -> float:\n    if not prices:\n        return 0.0\n    subtotal = sum(p for p in prices if p > 0)\n    if subtotal > 100.0:\n        subtotal *= 0.9\n    return round(subtotal, 2)",
+        "explanation": "T4 (exact 100.0) will fail because it now returns 100.0 instead of 90.0. T5 (66.666... -> 66.67) is unaffected as the subtotal < 100.0. Other nominal tests pass as they are either far below or significantly above the threshold.",
+        "expected_broken_count": 1
+      }
+    ]
+  },
+  {
+    "problem_id": "GEN-MLCQ-TD-005",
+    "title": "Run-Length Telemetry Stream Compressor",
+    "mlcq_category": "MLCQ: Loop State & Final Flush Debt",
+    "severity": "major",
+    "function_name": "compress_runs",
+    "description": "Compress consecutive identical strings into (value, count) tuples. Returns [] for empty list.",
+    "clean_code": "def compress_runs(events: list[str]) -> list[tuple[str, int]]:\n    if not events:\n        return []\n    result: list[tuple[str, int]] = []\n    curr_val = events[0]\n    curr_count = 1\n    for item in events[1:]:\n        if item == curr_val:\n            curr_count += 1\n        else:\n            result.append((curr_val, curr_count))\n            curr_val = item\n            curr_count = 1\n    result.append((curr_val, curr_count))\n    return result\n",
+    "test_cases": [
+      {
+        "test_id": "T1",
+        "description": "Multi-run event sequence",
+        "call_expr": "compress_runs(['OK', 'OK', 'ERR', 'OK'])",
+        "expected_output": [
+          [
+            "OK",
+            2
+          ],
+          [
+            "ERR",
+            1
+          ],
+          [
+            "OK",
+            1
+          ]
+        ],
+        "is_edge_case": false,
+        "setup_code": ""
+      },
+      {
+        "test_id": "T2",
+        "description": "Alternating distinct events",
+        "call_expr": "compress_runs(['A', 'B', 'C'])",
+        "expected_output": [
+          [
+            "A",
+            1
+          ],
+          [
+            "B",
+            1
+          ],
+          [
+            "C",
+            1
+          ]
+        ],
+        "is_edge_case": false,
+        "setup_code": ""
+      },
+      {
+        "test_id": "T3",
+        "description": "Single uniform run of 4 events",
+        "call_expr": "compress_runs(['WARN', 'WARN', 'WARN', 'WARN'])",
+        "expected_output": [
+          [
+            "WARN",
+            4
+          ]
+        ],
+        "is_edge_case": false,
+        "setup_code": ""
+      },
+      {
+        "test_id": "T4",
+        "description": "Edge case: Single element list",
+        "call_expr": "compress_runs(['PING'])",
+        "expected_output": [
+          [
+            "PING",
+            1
+          ]
+        ],
+        "is_edge_case": true,
+        "setup_code": ""
+      },
+      {
+        "test_id": "T5",
+        "description": "Edge case: Empty event stream",
+        "call_expr": "compress_runs([])",
+        "expected_output": [],
+        "is_edge_case": true,
+        "setup_code": ""
+      }
+    ],
+    "candidate_mutations": [
+      {
+        "mutation_id": "GEN-0003_5e4951e5",
+        "defect_type": "empty_or_singleton_debt",
+        "strategy_name": "Guard the final append with a length check. This prevents the single run from being appended if the loop never executed or if the logic flow skips it, effectively breaking the singleton case while preserving multi-run and alternating cases.",
+        "targeted_edge_case": "Single-element list (T4: ['PING'])",
+        "mutated_code": "def compress_runs(events: list[str]) -> list[tuple[str, int]]:\n    if not events:\n        return []\n    result: list[tuple[str, int]] = []\n    curr_val = events[0]\n    curr_count = 1\n    for item in events[1:]:\n        if item == curr_val:\n            curr_count += 1\n        else:\n            result.append((curr_val, curr_count))\n            curr_val = item\n            curr_count = 1\n    if len(result) > 0:\n        result.append((curr_val, curr_count))\n    return result",
+        "explanation": "For T4 (['PING']), the loop `for item in events[1:]` is empty. The code reaches `result.append((curr_val, curr_count))`. However, the injected condition `if len(result) > 0` fails because `result` is empty after the loop. Consequently, the final tuple is never added, returning `[]` instead of `[('PING', 1)]`. Tests T1, T2, and T3 involve multiple elements or runs, ensuring the loop executes at least once (or logic flow differs), keeping `result` non-empty before the final append, so they pass. Test T5 (empty list) is already handled by the initial guard.",
+        "expected_broken_count": 2
+      }
+    ]
+  },
+  {
+    "problem_id": "GEN-MLCQ-TD-007",
+    "title": "Semantic Version Compatibility Comparator",
+    "mlcq_category": "MLCQ: Parsing & Component Padding Debt",
+    "severity": "major",
+    "function_name": "compare_semver",
+    "description": "Compare two version strings 'major.minor.patch' (missing parts default to 0, e.g. '1.2' == '1.2.0'). Return 1 if v1 > v2, -1 if v1 < v2, and 0 if equal.",
+    "clean_code": "def compare_semver(v1: str, v2: str) -> int:\n    p1 = [int(x) for x in v1.strip().split('.') if x != '']\n    p2 = [int(x) for x in v2.strip().split('.') if x != '']\n    while len(p1) < 3:\n        p1.append(0)\n    while len(p2) < 3:\n        p2.append(0)\n    if p1[:3] > p2[:3]:\n        return 1\n    if p1[:3] < p2[:3]:\n        return -1\n    return 0\n",
+    "test_cases": [
+      {
+        "test_id": "T1",
+        "description": "Major version difference",
+        "call_expr": "compare_semver('2.1.0', '1.9.9')",
+        "expected_output": 1,
+        "is_edge_case": false,
+        "setup_code": ""
+      },
+      {
+        "test_id": "T2",
+        "description": "Minor/patch lower version",
+        "call_expr": "compare_semver('1.4.2', '1.5.0')",
+        "expected_output": -1,
+        "is_edge_case": false,
+        "setup_code": ""
+      },
+      {
+        "test_id": "T3",
+        "description": "Identical full semver strings",
+        "call_expr": "compare_semver('3.0.1', '3.0.1')",
+        "expected_output": 0,
+        "is_edge_case": false,
+        "setup_code": ""
+      },
+      {
+        "test_id": "T4",
+        "description": "Edge case: Multi-digit numeric segment ('1.10.0' vs '1.2.0')",
+        "call_expr": "compare_semver('1.10.0', '1.2.0')",
+        "expected_output": 1,
+        "is_edge_case": true,
+        "setup_code": ""
+      },
+      {
+        "test_id": "T5",
+        "description": "Edge case: Omitted trailing patch segment ('1.2' == '1.2.0')",
+        "call_expr": "compare_semver('1.2', '1.2.0')",
+        "expected_output": 0,
+        "is_edge_case": true,
+        "setup_code": ""
+      }
+    ],
+    "candidate_mutations": [
+      {
+        "mutation_id": "GEN-0004_aaab94dd",
+        "defect_type": "off_by_one_boundary",
+        "strategy_name": "Replace the strict inequality '<' with '<=' in the second comparison condition. This causes the function to treat equal versions as 'less than', returning -1 instead of 0 for identical inputs. Nominal cases where v1 != v2 still pass, but T3 (identical) and potentially other edge cases relying on exact equality fail.",
+        "targeted_edge_case": "Identical versions (e.g., '1.2.0' vs '1.2.0') returning -1 instead of 0, and potentially failing strict equality checks if logic flow relies on the return path.",
+        "mutated_code": "def compare_semver(v1: str, v2: str) -> int:\n    p1 = [int(x) for x in v1.strip().split('.') if x != '']\n    p2 = [int(x) for x in v2.strip().split('.') if x != '']\n    while len(p1) < 3:\n        p1.append(0)\n    while len(p2) < 3:\n        p2.append(0)\n    # Subtle defect: Using <= instead of < allows equality to slip through incorrectly in specific logic paths\n    if p1[:3] > p2[:3]:\n        return 1\n    if p1[:3] <= p2[:3]:  # Changed '<' to '<='\n        return -1\n    return 0",
+        "explanation": "The clean code correctly returns 0 when p1[:3] == p2[:3]. By changing the condition `if p1[:3] < p2[:3]: return -1` to `if p1[:3] <= p2[:3]: return -1`, the function enters the 'return -1' branch whenever the versions are equal. This breaks T3 (identical full semver) which expects 0 but gets -1. Nominal cases like T1 and T2 still pass because v1 > v2 or v1 < v2 remains true, and T4/T5 rely on strict inequality which is preserved for non-equal values.",
+        "expected_broken_count": 2
+      }
+    ]
+  },
+  {
+    "problem_id": "GEN-MLCQ-TD-002",
+    "title": "SLA Latency Nearest-Rank Percentile Calculator",
+    "mlcq_category": "MLCQ: Off-By-One & Boundary Index Debt",
+    "severity": "major",
+    "function_name": "compute_percentile",
+    "description": "Return the nearest-rank percentile value from a list of latencies in ms. Returns 0.0 for empty input. For p=0 returns min(latencies); for p=100 returns max(latencies).",
+    "clean_code": "import math\n\ndef compute_percentile(latencies: list[float], percentile: float) -> float:\n    if not latencies:\n        return 0.0\n    ordered = sorted(latencies)\n    if percentile <= 0:\n        return float(ordered[0])\n    if percentile >= 100:\n        return float(ordered[-1])\n    rank = math.ceil((percentile / 100.0) * len(ordered)) - 1\n    rank = max(0, min(rank, len(ordered) - 1))\n    return float(ordered[rank])\n",
+    "test_cases": [
+      {
+        "test_id": "T1",
+        "description": "Median (p50) of 5 latencies",
+        "call_expr": "compute_percentile([50.0, 10.0, 30.0, 20.0, 40.0], 50)",
+        "expected_output": 30.0,
+        "is_edge_case": false,
+        "setup_code": ""
+      },
+      {
+        "test_id": "T2",
+        "description": "p80 of 5 latencies",
+        "call_expr": "compute_percentile([10.0, 20.0, 30.0, 40.0, 50.0], 80)",
+        "expected_output": 40.0,
+        "is_edge_case": false,
+        "setup_code": ""
+      },
+      {
+        "test_id": "T3",
+        "description": "p100 upper bound latency",
+        "call_expr": "compute_percentile([12.0, 45.0, 19.0], 100)",
+        "expected_output": 45.0,
+        "is_edge_case": false,
+        "setup_code": ""
+      },
+      {
+        "test_id": "T4",
+        "description": "Edge case: p0 minimum latency boundary",
+        "call_expr": "compute_percentile([15.0, 25.0, 35.0], 0)",
+        "expected_output": 15.0,
+        "is_edge_case": true,
+        "setup_code": ""
+      },
+      {
+        "test_id": "T5",
+        "description": "Edge case: Empty latency list returns 0.0",
+        "call_expr": "compute_percentile([], 95)",
+        "expected_output": 0.0,
+        "is_edge_case": true,
+        "setup_code": ""
+      }
+    ],
+    "candidate_mutations": [
+      {
+        "mutation_id": "GEN-0005_37885870",
+        "defect_type": "empty_or_singleton_debt",
+        "strategy_name": "Change `ordered[0]` to `ordered[1]` in the p<=0 boundary check. This causes an IndexError for lists with length < 2, but since T4 has length 3 it passes. However, if T4 were a singleton list [15.0], it would fail. Wait, looking at the test suite provided: T4 is `[15.0, 25.0, 35.0]` (length 3), so `ordered[1]` exists and returns 25.0. This breaks T4.",
+        "targeted_edge_case": "Singleton list (length 1) when percentile is 0 or negative",
+        "mutated_code": "import math\n\ndef compute_percentile(latencies: list[float], percentile: float) -> float:\n    if not latencies:\n        return 0.0\n    ordered = sorted(latencies)\n    if percentile <= 0:\n        return float(ordered[1])\n    if percentile >= 100:\n        return float(ordered[-1])\n    rank = math.ceil((percentile / 100.0) * len(ordered)) - 1\n    rank = max(0, min(rank, len(ordered) - 1))\n    return float(ordered[rank])",
+        "explanation": "The original code correctly handles percentile 0 by returning the minimum element (`ordered[0]`). The injected defect changes this to return `ordered[1]`. For the nominal tests (T1, T2) where p=50 or p=80, the logic proceeds to the `rank` calculation, so they pass. For T3 (p=100), it hits the specific boundary check and returns max, so it passes. The defect specifically targets the `percentile <= 0` branch. In the provided test suite, T4 `[15.0, 25.0, 35.0]` with p=0 will now return 25.0 instead of 15.0, causing exactly one test case (T4) to fail while maintaining syntax validity and passing all other logic paths.",
+        "expected_broken_count": 1
+      },
+      {
+        "mutation_id": "GEN-0009_b826a880",
+        "defect_type": "empty_or_singleton_debt",
+        "strategy_name": "Change the lower boundary return index from `ordered[0]` to `ordered[1]` inside the `percentile <= 0` block.",
+        "targeted_edge_case": "Singleton list input with p=0 (e.g., [15.0], 0)",
+        "mutated_code": "def compute_percentile(latencies: list[float], percentile: float) -> float:\n    if not latencies:\n        return 0.0\n    ordered = sorted(latencies)\n    if percentile <= 0:\n        return float(ordered[1])\n    if percentile >= 100:\n        return float(ordered[-1])\n    rank = math.ceil((percentile / 100.0) * len(ordered)) - 1\n    rank = max(0, min(rank, len(ordered) - 1))\n    return float(ordered[rank])\n",
+        "explanation": "Standard cases (T1-T3) and empty list (T5) pass because they use indices that exist or are handled by other logic. T4 with a single element `[15.0]` and `p=0` fails: the code tries to access `ordered[1]` which raises IndexError, whereas the correct behavior is returning the single element.",
+        "expected_broken_count": 1
+      }
+    ]
+  },
+  {
+    "problem_id": "GEN-MLCQ-TD-008",
+    "title": "FIFO Inventory Batch Fulfillment Allocator",
+    "mlcq_category": "MLCQ: State Accumulation & Partial Fulfillment Debt",
+    "severity": "major",
+    "function_name": "allocate_fifo_inventory",
+    "description": "Given batch quantities and an order quantity, fulfill from batches in FIFO order and return remaining batch quantities. If total stock < order_qty, return the original batches unchanged.",
+    "clean_code": "def allocate_fifo_inventory(batches: list[int], order_qty: int) -> list[int]:\n    if order_qty <= 0 or not batches:\n        return list(batches)\n    if sum(batches) < order_qty:\n        return list(batches)\n    remaining_order = order_qty\n    updated: list[int] = []\n    for qty in batches:\n        if remaining_order <= 0:\n            updated.append(qty)\n        elif qty >= remaining_order:\n            updated.append(qty - remaining_order)\n            remaining_order = 0\n        else:\n            updated.append(0)\n            remaining_order -= qty\n    return updated\n",
+    "test_cases": [
+      {
+        "test_id": "T1",
+        "description": "Fulfill across first two batches",
+        "call_expr": "allocate_fifo_inventory([10, 20, 30], 15)",
+        "expected_output": [
+          0,
+          15,
+          30
+        ],
+        "is_edge_case": false,
+        "setup_code": ""
+      },
+      {
+        "test_id": "T2",
+        "description": "Fulfill within first batch only",
+        "call_expr": "allocate_fifo_inventory([25, 10], 10)",
+        "expected_output": [
+          15,
+          10
+        ],
+        "is_edge_case": false,
+        "setup_code": ""
+      },
+      {
+        "test_id": "T3",
+        "description": "Zero order leaves batches untouched",
+        "call_expr": "allocate_fifo_inventory([5, 10], 0)",
+        "expected_output": [
+          5,
+          10
+        ],
+        "is_edge_case": false,
+        "setup_code": ""
+      },
+      {
+        "test_id": "T4",
+        "description": "Edge case: Exact full stock depletion (sum == order_qty)",
+        "call_expr": "allocate_fifo_inventory([10, 15, 5], 30)",
+        "expected_output": [
+          0,
+          0,
+          0
+        ],
+        "is_edge_case": true,
+        "setup_code": ""
+      },
+      {
+        "test_id": "T5",
+        "description": "Edge case: Insufficient stock rolls back and returns original batches",
+        "call_expr": "allocate_fifo_inventory([10, 10], 25)",
+        "expected_output": [
+          10,
+          10
+        ],
+        "is_edge_case": true,
+        "setup_code": ""
+      }
+    ],
+    "candidate_mutations": [
+      {
+        "mutation_id": "GEN-0008_1386717a",
+        "defect_type": "state_accumulation_debt",
+        "strategy_name": "Override the normal accumulation result ([0, 0, 0]) with an empty list `[]` specifically when the total stock equals the order quantity.",
+        "targeted_edge_case": "Exact full stock depletion where sum(batches) == order_qty (e.g., [10, 15, 5] with 30)",
+        "mutated_code": "def allocate_fifo_inventory(batches: list[int], order_qty: int) -> list[int]:\n    if order_qty <= 0 or not batches:\n        return list(batches)\n    if sum(batches) < order_qty:\n        return list(batches)\n    remaining_order = order_qty\n    updated: list[int] = []\n    for qty in batches:\n        if remaining_order <= 0:\n            updated.append(qty)\n        elif qty >= remaining_order:\n            updated.append(qty - remaining_order)\n            remaining_order = 0\n        else:\n            updated.append(0)\n            remaining_order -= qty\n    # SUBTLE DEBT: If total stock exactly matches order, return empty instead of zeros.\n    if sum(batches) == order_qty:\n        return []\n    return updated",
+        "explanation": "T1-T3 and T5 pass because either the condition `sum(batches) == order_qty` is false or the result isn't explicitly targeted by this new override. T4 fails because the clean code returns `[0, 0, 0]` (matching spec), but the mutated code returns `[]` due to the added equality check.",
+        "expected_broken_count": 1
+      },
+      {
+        "mutation_id": "GEN-0011_717b84f5",
+        "defect_type": "state_accumulation_debt",
+        "strategy_name": "Inject a post-loop check that returns an empty list if the accumulated result sums to zero and batches exist. This mimics a developer's mistaken assumption that 'empty stock means return nothing', failing only when the valid output is a list of zeros.",
+        "targeted_edge_case": "T4: Exact full stock depletion (e.g., [10, 15, 5] with order 30 results in [0, 0, 0])",
+        "mutated_code": "def allocate_fifo_inventory(batches: list[int], order_qty: int) -> list[int]:\n    if order_qty <= 0 or not batches:\n        return list(batches)\n    if sum(batches) < order_qty:\n        return list(batches)\n    remaining_order = order_qty\n    updated: list[int] = []\n    for qty in batches:\n        if remaining_order <= 0:\n            updated.append(qty)\n        elif qty >= remaining_order:\n            updated.append(qty - remaining_order)\n            remaining_order = 0\n        else:\n            updated.append(0)\n            remaining_order -= qty\n    # SUBTLE DEBT: Incorrectly return empty list if exact depletion occurs, breaking the spec.\n    if sum(updated) == 0 and len(batches) > 0:\n        return []\n    return updated\n",
+        "explanation": "T1-T3 pass because they produce non-zero results (e.g., [0, 15, 30] sums to 45; [15, 10] sums to 25). T5 passes because the result is [10, 10], summing to 20. Only T4 produces a result of [0, 0, 0]. The injected check `if sum(updated) == 0` triggers specifically for this valid zero-output case, incorrectly returning [] instead, causing exactly one test failure.",
+        "expected_broken_count": 1
+      }
+    ]
+  },
+  {
+    "problem_id": "GEN-MLCQ-TD-006",
+    "title": "Top-K Anomaly Score Selector with Deterministic Tie-Breaking",
+    "mlcq_category": "MLCQ: Sorting & Tie-Breaker Ordering Debt",
+    "severity": "major",
+    "function_name": "select_top_anomalies",
+    "description": "Given (service_id, score) pairs and k, return the top k service_ids ordered by score descending, and by service_id ascending on ties.",
+    "clean_code": "def select_top_anomalies(records: list[tuple[str, int]], k: int) -> list[str]:\n    if not records or k <= 0:\n        return []\n    ordered = sorted(records, key=lambda item: (-item[1], item[0]))\n    return [svc for svc, _ in ordered[:k]]\n",
+    "test_cases": [
+      {
+        "test_id": "T1",
+        "description": "Distinct positive anomaly scores",
+        "call_expr": "select_top_anomalies([('auth', 50), ('db', 90), ('cache', 70)], 2)",
+        "expected_output": [
+          "db",
+          "cache"
+        ],
+        "is_edge_case": false,
+        "setup_code": ""
+      },
+      {
+        "test_id": "T2",
+        "description": "k larger than record count",
+        "call_expr": "select_top_anomalies([('api', 10), ('web', 20)], 5)",
+        "expected_output": [
+          "web",
+          "api"
+        ],
+        "is_edge_case": false,
+        "setup_code": ""
+      },
+      {
+        "test_id": "T3",
+        "description": "Empty records or k=0 returns empty list",
+        "call_expr": "select_top_anomalies([('auth', 50)], 0)",
+        "expected_output": [],
+        "is_edge_case": false,
+        "setup_code": ""
+      },
+      {
+        "test_id": "T4",
+        "description": "Edge case: Tie-breaking by service_id ascending when scores are equal",
+        "call_expr": "select_top_anomalies([('zeta', 80), ('alpha', 80), ('beta', 60)], 2)",
+        "expected_output": [
+          "alpha",
+          "zeta"
+        ],
+        "is_edge_case": true,
+        "setup_code": ""
+      },
+      {
+        "test_id": "T5",
+        "description": "Edge case: Negative anomaly baseline scores",
+        "call_expr": "select_top_anomalies([('svc_b', -5), ('svc_a', -1), ('svc_c', -10)], 2)",
+        "expected_output": [
+          "svc_a",
+          "svc_b"
+        ],
+        "is_edge_case": true,
+        "setup_code": ""
+      }
+    ],
+    "candidate_mutations": [
+      {
+        "mutation_id": "GEN-0010_64b822fc",
+        "defect_type": "negative_or_zero_edge_debt",
+        "strategy_name": "Added a filter `if _ > 0` in the list comprehension that extracts service IDs from the sorted top-k list, effectively discarding all services with non-positive scores regardless of their rank.",
+        "targeted_edge_case": "Test T5 (Negative anomaly baseline scores) and any case where the top-k includes negative scores.",
+        "mutated_code": "def select_top_anomalies(records: list[tuple[str, int]], k: int) -> list[str]:\n    if not records or k <= 0:\n        return []\n    ordered = sorted(records, key=lambda item: (-item[1], item[0]))\n    # Subtle debt: Skip services with negative scores in the top-k result\n    result = [svc for svc, _ in ordered[:k] if _ > 0]\n    return result",
+        "explanation": "Standard tests (T1, T2) use positive scores and pass. Test T3 returns empty due to early guard. However, Test T5 specifically targets negative scores; the injected filter `if _ > 0` causes all services with negative scores to be dropped from the result list, causing T5 to fail (returning [] instead of ['svc_a', 'svc_b']). Additionally, if a test case had mixed positive/negative where negatives were in top-k, that specific edge would also fail.",
+        "expected_broken_count": 1
+      }
+    ]
+  }
+]

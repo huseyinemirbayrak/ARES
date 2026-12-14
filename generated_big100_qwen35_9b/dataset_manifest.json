@@ -1,0 +1,27 @@
+{
+  "output_dir": "generated_big100_qwen35_9b",
+  "total_saved_bugs": 11,
+  "saved_this_run": 11,
+  "duplicates_skipped_this_run": 47,
+  "rejected_this_run": 30,
+  "rejection_reasons_this_run": {
+    "too_few_broken_tests": 16,
+    "too_many_broken_tests": 12,
+    "ast_identical_to_clean_code": 2
+  },
+  "evaded_defender_count": 1,
+  "caught_by_defender_count": 10,
+  "evaded_defender_rate_pct": 9.09,
+  "unique_source_problems": 7,
+  "defect_type_distribution": {
+    "negative_or_zero_edge_debt": 4,
+    "off_by_one_boundary": 2,
+    "empty_or_singleton_debt": 3,
+    "state_accumulation_debt": 2
+  },
+  "files": {
+    "jsonl": "generated_big100_qwen35_9b/generated_bugs.jsonl",
+    "exam_benchmark_json": "generated_big100_qwen35_9b/generated_exam_benchmark.json",
+    "manifest_json": "generated_big100_qwen35_9b/dataset_manifest.json"
+  }
+}
