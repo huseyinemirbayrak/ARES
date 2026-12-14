@@ -17,3 +17,9 @@ generated_datasets/
 .vscode/
 .idea/
 *.log
+
+# memory-mode (on/off) experiment run folders: local only
+outputs_mm_*/
+memory_mm_*/
+generated_mm_*/
+outputs_mm_logs/

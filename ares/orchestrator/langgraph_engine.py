@@ -489,6 +489,22 @@ class ARESLangGraphOrchestrator:
                 exams = []
         return turns, exams
 
+    def _previous_memory_mode(self) -> str | None:
+        """memory_mode recorded in an earlier progress.json (None for older runs without it)."""
+        path = self.output_dir / "progress.json"
+        if not path.exists():
+            return None
+        try:
+            mode = json.loads(path.read_text(encoding="utf-8")).get("memory_mode")
+        except (ValueError, AttributeError):
+            return None
+        return mode if mode in ("on", "off") else None
+
+    @property
+    def memory_mode(self) -> str:
+        """'on' (normal learning) or 'off' (control run: no retrieval, no memory writes)."""
+        return "on" if getattr(self.memory, "memory_enabled", True) else "off"
+
     def get_graph_checkpoint_state(self) -> Any:
         """Inspect the latest LangGraph MemorySaver checkpoint for this thread."""
         return self.graph.get_state({"configurable": {"thread_id": self.thread_id}})
@@ -528,6 +544,12 @@ class ARESLangGraphOrchestrator:
         }
 
         if resume:
+            prev_mode = self._previous_memory_mode()
+            if prev_mode is not None and prev_mode != self.memory_mode:
+                raise ValueError(
+                    f"Cannot resume: the run in {self.output_dir} used memory_mode={prev_mode!r}, "
+                    f"but this run uses memory_mode={self.memory_mode!r}."
+                )
             self._turn_records, self._exam_records = self._load_previous_run()
             if not self._turn_records:
                 raise ValueError(f"Nothing to resume: no turns found in {self.output_dir}")
@@ -561,6 +583,9 @@ class ARESLangGraphOrchestrator:
             self._turn_records = []
             self._exam_records = []
             (self.output_dir / "self_play_turns.jsonl").write_text("", encoding="utf-8")
+            if not self.memory.memory_enabled:
+                # Control run: create the (empty) store bundle up front so reports find it
+                self.memory.export_portable_bundle()
             if run_baseline_exam:
                 baseline_exam = self.exam_evaluator.run_exam(
                     after_turn=0,
@@ -576,6 +601,7 @@ class ARESLangGraphOrchestrator:
             self._write_exams()
 
         self._progress = {
+            "memory_mode": self.memory_mode,
             "turns_done": len(self._turn_records),
             "max_turns": num_turns,
             "attacker_wins": initial_state["attacker_wins"],
@@ -782,6 +808,7 @@ class ARESLangGraphOrchestrator:
             "total_nodes": len(self.memory.nodes),
             "total_edges": len(self.memory.edges),
             "total_episodes": len(self.memory.episodes),
+            "memory_mode": self.memory_mode,
         }
 
         try:
@@ -790,6 +817,7 @@ class ARESLangGraphOrchestrator:
             pass
 
         scoreboard = {
+            "memory_mode": self.memory_mode,
             "stopped_early": self._stopped,
             "turns_requested": self._max_turns,
             "total_turns": total_turns,

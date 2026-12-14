@@ -163,3 +163,23 @@ final reports; the terminal summary says `STOPPED EARLY at turn X of Y`. `--resu
 exam, ELO and counters; problems follow `(turn_id - 1) % len(problems)`, so order continues unchanged.
 Use the same `--output-dir`/`--memory-dir`. `--save-every N` sets the memory bundle export cadence when
 `auto_export_portable_snapshot` is off (default 1).
+
+## Memory mode (control run)
+
+`--memory-mode {on,off}` (default `on`, the normal behaviour). `off` plays the same game with memory
+switched off, as a control run to compare against an `on` run:
+
+- nothing is retrieved: every Attacker/Defender prompt (arena and exams) shows the cold-start line
+  `No prior episodic memories recorded yet.`
+- no turn is written to memory; the store is still created, empty (KG nodes = 0)
+- the referee, ELO, exams, turn log, `progress.json`, `--resume` and reports work as usual;
+  `progress.json` and `scoreboard_summary.json` record `"memory_mode"`
+- reflexion is still computed; it is deterministic (no LLM call), so nothing is wasted
+
+```bash
+uv run python run_ares.py --turns 100 --exam-interval 50 --fresh-memory --memory-mode on  --output-dir outputs_on  --memory-dir memory_on
+uv run python run_ares.py --turns 100 --exam-interval 50 --fresh-memory --memory-mode off --output-dir outputs_off --memory-dir memory_off
+```
+
+`off` needs an empty store (use `--fresh-memory` or a new `--memory-dir`; `--import-memory` is refused),
+and `--resume` refuses to continue a run with the other memory mode.
