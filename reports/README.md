@@ -24,3 +24,8 @@ Tüm ayrık Arena problemleri (8 MLCQ + 40 QuixBugs + 12 Agent-Green + 5 CleanVu
 - [llama3.1:8b](03_night_20261130/report_night_llama3_1_8b.md)
 - [qwen3:8b](03_night_20261130/report_night_qwen3_8b.md)
 - [qwen3.5:9b](03_night_20261130/report_night_qwen3_5_9b.md)
+
+## 4. Hafıza Açık vs Kapalı Kontrol Deneyi (`04_memory_mode_100`)
+`qwen3.5:9b`, 100 tur, sınav Turn 0 / 50 / 100; tek fark `--memory-mode on|off`.
+- [Hafıza Açık vs Kapalı Karşılaştırması](04_memory_mode_100/report_memory_on_vs_off.md)
+- [Hafıza açık koşu analizi](04_memory_mode_100/analysis_memory_on.md) · [Hafıza kapalı koşu analizi](04_memory_mode_100/analysis_memory_off.md)

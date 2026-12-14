@@ -78,7 +78,11 @@ class CogneeMemoryManager:
         cognify_interval: int = 1,
         top_k_memories: int = 4,
         auto_export: bool = True,
+        memory_enabled: bool = True,
     ) -> None:
+        # Control mode (`--memory-mode off`): retrieval always returns [] and no turn is ever
+        # written, so agents play every turn as a cold start. The store itself still exists.
+        self.memory_enabled = bool(memory_enabled)
         self.store_dir = Path(store_dir)
         self.store_dir.mkdir(parents=True, exist_ok=True)
         self.bundle_path = self.store_dir / bundle_filename
@@ -263,6 +267,8 @@ class CogneeMemoryManager:
         hide_test_results: bool = False,
     ) -> list[str]:
         """Ingest a turn's code-diff reflexions into Real Cognee (when active) and local graph store."""
+        if not self.memory_enabled:
+            return []
         now = datetime.now(timezone.utc).isoformat()
         if reflexion is None:
             reflexion = build_turn_reflexion(
@@ -611,6 +617,8 @@ class CogneeMemoryManager:
         self, problem: CodeProblem, top_k: int | None = None
     ) -> list[str]:
         """Retrieve actionable attack diffs & reflexions via Real Cognee + AST structural similarity."""
+        if not self.memory_enabled:
+            return []
         k = self.top_k_memories if top_k is None else max(1, int(top_k))
         memories: list[str] = []
         query_features = set(extract_ast_features(problem.clean_code))
@@ -681,6 +689,8 @@ class CogneeMemoryManager:
         top_k: int | None = None,
     ) -> list[str]:
         """Retrieve verified repair diffs & failure reflexions via Real Cognee + AST similarity."""
+        if not self.memory_enabled:
+            return []
         k = self.top_k_memories if top_k is None else max(1, int(top_k))
         memories: list[str] = []
         code_features = set(extract_ast_features(mutated_code))

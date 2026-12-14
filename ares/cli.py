@@ -7,6 +7,7 @@ and on-demand Cognee Portable Memory export/import/merge/inspection (`.json` and
 from __future__ import annotations
 
 import argparse
+import json
 import logging
 from pathlib import Path
 import shutil
@@ -209,6 +210,14 @@ def build_parser(cfg: dict[str, Any] | None = None) -> argparse.ArgumentParser:
         "--fresh-memory",
         action="store_true",
         help="Start with a clean memory store to observe full cold-start to Turn-N learning curve",
+    )
+
+    parser.add_argument(
+        "--memory-mode",
+        choices=["on", "off"],
+        default="on",
+        help="'on' (default): agents retrieve and store memories. 'off': control run for comparison; "
+        "nothing is retrieved into prompts and no turn is written to memory (store stays empty).",
     )
 
     parser.add_argument(
@@ -590,6 +599,17 @@ def main(argv: list[str] | None = None) -> int:
                 f"(missing or empty self_play_turns.jsonl)."
             )
             return 1
+        prev_progress = Path(args.output_dir) / "progress.json"
+        try:
+            prev_mode = json.loads(prev_progress.read_text(encoding="utf-8")).get("memory_mode")
+        except (OSError, ValueError, AttributeError):
+            prev_mode = None
+        if prev_mode in ("on", "off") and prev_mode != args.memory_mode:
+            console.print(
+                f"[bold red]Cannot resume:[/bold red] the run in `{args.output_dir}` used "
+                f"--memory-mode {prev_mode}, but this call uses --memory-mode {args.memory_mode}."
+            )
+            return 2
 
     memory_dir = Path(args.memory_dir)
     if args.fresh_memory and memory_dir.exists():
@@ -636,6 +656,7 @@ def main(argv: list[str] | None = None) -> int:
         cognify_interval=args.cognify_interval,
         top_k_memories=int(mem_cfg.get("top_k_memories", 4)),
         auto_export=bool(mem_cfg.get("auto_export_portable_snapshot", True)),
+        memory_enabled=args.memory_mode == "on",
     )
 
     try:
@@ -674,6 +695,15 @@ def main(argv: list[str] | None = None) -> int:
             return 0
 
         # 5. Pre-run Memory Import (if requested alongside a self-play run)
+        if args.memory_mode == "off" and (
+            args.import_memory or memory.episodes or memory.nodes
+        ):
+            console.print(
+                "[bold red]--memory-mode off needs an empty memory store[/bold red] "
+                f"(`{memory.bundle_path}` holds {len(memory.episodes)} episode(s); "
+                "--import-memory is not allowed). Pass --fresh-memory or a new --memory-dir."
+            )
+            return 2
         if args.import_memory:
             summary_loaded = memory.import_portable_bundle(
                 args.import_memory, mode=args.import_mode
@@ -764,7 +794,8 @@ def main(argv: list[str] | None = None) -> int:
                 f"Memory Backend: {backend_badge}\n"
                 f"Memory Status: [dim]{memory.backend_status_reason}[/dim]\n"
                 f"Referee: [bold cyan]100% Deterministic Subprocess-Isolated ({referee.min_broken_tests}-{referee.max_broken_tests} Broken Rule)[/bold cyan] | "
-                f"Strict LLM: [bold]{'ON' if args.strict_llm else 'OFF'}[/bold]\n"
+                f"Strict LLM: [bold]{'ON' if args.strict_llm else 'OFF'}[/bold] | "
+                f"Memory Mode: [bold]{args.memory_mode.upper()}[/bold]\n"
                 f"Turns: [bold]{args.turns}[/bold] | External Exam Interval: [bold]{args.exam_interval}[/bold] | "
                 f"Blind Mode: Attacker=[bold]{'ON' if args.blind_attacker else 'OFF'}[/bold], "
                 f"Defender=[bold]{'ON' if args.blind_defender else 'OFF'}[/bold] | "
