@@ -1,0 +1,24 @@
+{
+  "schema_version": "ares-memory-portable-3.0",
+  "active_backend": "local_graph",
+  "backend_status_reason": "Real Cognee unavailable (Package `cognee` is not installed. Install via `uv sync --extra cognee` or `pip install -e \".[cognee]\"`.); using honest local_graph backend.",
+  "exported_at": "2026-12-15T04:17:07.013546+00:00",
+  "exported_role": "both",
+  "summary": {
+    "active_backend": "local_graph",
+    "total_nodes": 0,
+    "total_edges": 0,
+    "total_episodes": 0,
+    "cognee_ingested_turns": 0,
+    "cognee_search_calls": 0,
+    "learned_defect_types": [],
+    "tracked_attack_strategies": 0
+  },
+  "nodes": {},
+  "edges": [],
+  "attacker_strategy_stats": {},
+  "defender_repair_knowledge": {},
+  "attacker_in_context": [],
+  "defender_in_context": [],
+  "episodes": []
+}

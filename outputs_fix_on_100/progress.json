@@ -1,0 +1,16 @@
+{
+  "memory_mode": "on",
+  "turns_done": 100,
+  "max_turns": 100,
+  "attacker_wins": 6,
+  "defender_wins": 59,
+  "rejected_attacks": 33,
+  "attacker_llm_failures": 2,
+  "attacker_elo": 959.09,
+  "defender_elo": 1275.56,
+  "last_problem_id": "MLCQ-TD-004",
+  "llm_length_retries": 156,
+  "llm_length_retry_successes": 95,
+  "status": "finished",
+  "updated_at": "2026-12-15T01:43:20.154273+00:00"
+}

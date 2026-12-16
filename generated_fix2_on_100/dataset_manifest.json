@@ -1,0 +1,29 @@
+{
+  "output_dir": "generated_fix2_on_100",
+  "total_saved_bugs": 12,
+  "saved_this_run": 12,
+  "duplicates_skipped_this_run": 74,
+  "rejected_this_run": 12,
+  "rejection_reasons_this_run": {
+    "too_many_broken_tests": 9,
+    "too_few_broken_tests": 2,
+    "ast_identical_to_clean_code": 1
+  },
+  "evaded_defender_count": 0,
+  "caught_by_defender_count": 12,
+  "evaded_defender_rate_pct": 0.0,
+  "unique_source_problems": 8,
+  "defect_type_distribution": {
+    "negative_or_zero_edge_debt": 2,
+    "off_by_one_boundary": 4,
+    "empty_or_singleton_debt": 1,
+    "tie_breaker_or_duplicate_debt": 2,
+    "state_accumulation_debt": 2,
+    "precision_or_rounding_debt": 1
+  },
+  "files": {
+    "jsonl": "generated_fix2_on_100/generated_bugs.jsonl",
+    "exam_benchmark_json": "generated_fix2_on_100/generated_exam_benchmark.json",
+    "manifest_json": "generated_fix2_on_100/dataset_manifest.json"
+  }
+}
