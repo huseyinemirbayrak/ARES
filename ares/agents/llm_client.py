@@ -2,10 +2,17 @@
 
 from __future__ import annotations
 
+import contextlib
+import contextvars
 import json
 import logging
 import os
 import re
+import threading
+import time
+from collections.abc import Iterator
+from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any
 import httpx
 
@@ -78,6 +85,44 @@ def extract_json_object(raw_text: str) -> dict[str, Any]:
     raise json.JSONDecodeError("No valid JSON object found in LLM response", cleaned, 0)
 
 
+DEFAULT_LLM_CALL_LOG = Path("diagnostics") / "llm_calls.jsonl"
+
+# One resample when Ollama stops at the token budget (done_reason="length") with no parseable JSON.
+LENGTH_RETRY_MAX_TOKENS = 1792
+LENGTH_RETRY_FACTOR = 1.5
+
+
+class LLMTruncatedError(ValueError):
+    """The model hit `num_predict` (done_reason="length") before finishing a JSON object."""
+
+# Phase of the run the current LLM call belongs to ("exam" while an external exam runs).
+_CALL_PHASE: contextvars.ContextVar[str | None] = contextvars.ContextVar(
+    "ares_llm_call_phase", default=None
+)
+_CALL_LOG_LOCK = threading.Lock()
+
+
+@contextlib.contextmanager
+def llm_call_phase(phase: str) -> Iterator[None]:
+    """Tag every LLM call made inside this block with `phase` in the call log."""
+    token = _CALL_PHASE.set(phase)
+    try:
+        yield
+    finally:
+        _CALL_PHASE.reset(token)
+
+
+def _append_call_log(path: Path, record: dict[str, Any]) -> None:
+    """Append one JSON line; logging must never break or alter an LLM call."""
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        line = json.dumps(record, ensure_ascii=False)
+        with _CALL_LOG_LOCK, path.open("a", encoding="utf-8") as fh:
+            fh.write(line + "\n")
+    except Exception as exc:  # pragma: no cover - disk errors are only reported
+        logger.warning("Could not write LLM call log %s: %s", path, exc)
+
+
 def infer_llm_provider(
     llm_mode: str,
     base_url: str,
@@ -119,6 +164,8 @@ class LocalLLMClient:
         timeout_seconds: float = 60.0,
         api_key: str | None = None,
         num_ctx: int = 8192,
+        call_log_path: str | Path | None = None,
+        call_log_role: str | None = None,
     ) -> None:
         self.provider = provider.lower()
         self.model_name = model_name
@@ -136,6 +183,13 @@ class LocalLLMClient:
             self.api_key = env_key if env_key and env_key != "ollama" else None
         self._server_reachable: bool | None = None
         self.last_error: str | None = None
+        # Opt-in per-call diagnostics (`--log-llm-calls`); never stores prompt text.
+        self.call_log_path: Path | None = Path(call_log_path) if call_log_path else None
+        self.call_log_role = call_log_role
+        self._call_index = 0
+        # Truncation resamples (Ollama only): attempted / produced parseable JSON
+        self.length_retries = 0
+        self.length_retry_successes = 0
 
     def _openai_url(self, suffix: str) -> str:
         """Build an OpenAI-compatible endpoint URL without duplicating `/v1`."""
@@ -231,6 +285,54 @@ class LocalLLMClient:
         if not self.is_live_llm_available():
             return None
 
+        diag: dict[str, Any] | None = None
+        if self.call_log_path is not None:
+            phase = _CALL_PHASE.get()
+            self._call_index += 1
+            diag = {
+                "ts": datetime.now(timezone.utc).isoformat(timespec="milliseconds"),
+                "role": "exam" if phase == "exam" else (self.call_log_role or "unknown"),
+                "agent": self.call_log_role,
+                "phase": phase or "self_play",
+                "call_index": self._call_index,
+                "provider": self.provider,
+                "model": self.model_name,
+                "system_prompt_chars": len(system_prompt),
+                "user_prompt_chars": len(user_prompt),
+                "think": None,
+                "format": None,
+                "num_predict": None,
+                "num_ctx": None,
+                "temperature": self.temperature,
+                "http_status": None,
+                "http_attempts": 0,
+                "done_reason": None,
+                "content_chars": None,
+                "thinking_chars": None,
+                "eval_count": None,
+                "prompt_eval_count": None,
+                "duration_s": None,
+                "empty": None,
+                "json_parsed": False,
+                "error": None,
+                "length_retry": False,
+                "first_done_reason": None,
+                "retry_num_predict": None,
+            }
+        started = time.monotonic()
+        try:
+            return self._generate_json(system_prompt, user_prompt, diag)
+        finally:
+            if diag is not None and self.call_log_path is not None:
+                diag["duration_s"] = round(time.monotonic() - started, 3)
+                _append_call_log(self.call_log_path, diag)
+
+    def _generate_json(
+        self,
+        system_prompt: str,
+        user_prompt: str,
+        diag: dict[str, Any] | None,
+    ) -> dict[str, Any] | None:
         try:
             if self.provider == "ollama":
                 est_code_tokens = max(256, len(user_prompt) // 4)
@@ -254,29 +356,26 @@ class LocalLLMClient:
                 base_model = self.model_name.rsplit("/", 1)[-1].lower()
                 if base_model.startswith("qwen3"):
                     payload["think"] = False
-                resp = None
-                for net_try in range(3):
-                    try:
-                        resp = httpx.post(
-                            f"{self.base_url}/api/chat",
-                            json=payload,
-                            timeout=self.timeout_seconds,
-                        )
-                        if resp.status_code >= 500 and net_try < 2:
-                            import time
-                            time.sleep(3.0 * (net_try + 1))
-                            continue
-                        break
-                    except (httpx.ConnectError, httpx.ReadError, httpx.RemoteProtocolError):
-                        if net_try == 2:
-                            raise
-                        import time
-                        time.sleep(4.0 * (net_try + 1))
-                assert resp is not None
-                resp.raise_for_status()
+                if diag is not None:
+                    diag["think"] = payload.get("think")
+                    diag["format"] = payload.get("format")
+                    diag["num_predict"] = max_out_tokens
+                    diag["num_ctx"] = self.num_ctx
+                resp = self._ollama_post(payload, diag)
                 content = resp.json().get("message", {}).get("content", "")
+                if diag is not None:
+                    _fill_ollama_diag(diag, resp, content)
+                    diag["first_done_reason"] = diag["done_reason"]
                 self.last_error = None
-                return extract_json_object(content)
+                try:
+                    parsed = extract_json_object(content)
+                except json.JSONDecodeError:
+                    if _ollama_done_reason(resp) != "length":
+                        raise  # unchanged behaviour for every non-truncation failure
+                    parsed = self._retry_after_length(payload, max_out_tokens, diag)
+                if diag is not None:
+                    diag["json_parsed"] = True
+                return parsed
             else:
                 payload = {
                     "model": self.model_name,
@@ -286,12 +385,16 @@ class LocalLLMClient:
                     ],
                     "temperature": self.temperature,
                 }
+                if diag is not None:
+                    diag["http_attempts"] = 1
                 resp = httpx.post(
                     self._openai_url("chat/completions"),
                     headers=self._auth_headers(),
                     json=payload,
                     timeout=self.timeout_seconds,
                 )
+                if diag is not None:
+                    diag["http_status"] = resp.status_code
                 resp.raise_for_status()
                 content = (
                     resp.json()
@@ -299,10 +402,17 @@ class LocalLLMClient:
                     .get("message", {})
                     .get("content", "")
                 )
+                if diag is not None:
+                    _fill_openai_diag(diag, resp, content)
                 self.last_error = None
-                return extract_json_object(content)
+                parsed = extract_json_object(content)
+                if diag is not None:
+                    diag["json_parsed"] = True
+                return parsed
         except Exception as exc:
             self.last_error = f"{type(exc).__name__}: {exc}"
+            if diag is not None:
+                diag["error"] = self.last_error[:300]
             logger.warning(
                 "LocalLLMClient (%s/%s) call failed: %s",
                 self.provider,
@@ -310,3 +420,110 @@ class LocalLLMClient:
                 self.last_error,
             )
             return None
+
+
+    def _ollama_post(self, payload: dict[str, Any], diag: dict[str, Any] | None) -> httpx.Response:
+        """POST /api/chat with the existing network-error / 5xx retries; raises on HTTP errors."""
+        resp = None
+        for net_try in range(3):
+            if diag is not None:
+                diag["http_attempts"] = diag.get("http_attempts", 0) + 1
+            try:
+                resp = httpx.post(
+                    f"{self.base_url}/api/chat",
+                    json=payload,
+                    timeout=self.timeout_seconds,
+                )
+                if resp.status_code >= 500 and net_try < 2:
+                    time.sleep(3.0 * (net_try + 1))
+                    continue
+                break
+            except (httpx.ConnectError, httpx.ReadError, httpx.RemoteProtocolError):
+                if net_try == 2:
+                    raise
+                time.sleep(4.0 * (net_try + 1))
+        assert resp is not None
+        if diag is not None:
+            diag["http_status"] = resp.status_code
+        resp.raise_for_status()
+        return resp
+
+    def _retry_after_length(
+        self,
+        payload: dict[str, Any],
+        num_predict: int,
+        diag: dict[str, Any] | None,
+    ) -> dict[str, Any]:
+        """Resample once after a truncated reply; raise if the retry is unusable too."""
+        retry_tokens = min(LENGTH_RETRY_MAX_TOKENS, int(num_predict * LENGTH_RETRY_FACTOR))
+        retry_payload = {**payload, "options": {**payload["options"], "num_predict": retry_tokens}}
+        self.length_retries += 1
+        if diag is not None:
+            diag["length_retry"] = True
+            diag["retry_num_predict"] = retry_tokens
+        logger.info(
+            "LocalLLMClient (%s): reply truncated at num_predict=%d; retrying once with %d",
+            self.model_name,
+            num_predict,
+            retry_tokens,
+        )
+        resp = self._ollama_post(retry_payload, diag)
+        content = resp.json().get("message", {}).get("content", "")
+        if diag is not None:
+            _fill_ollama_diag(diag, resp, content)
+        try:
+            parsed = extract_json_object(content)
+        except json.JSONDecodeError:
+            if _ollama_done_reason(resp) == "length" and str(content or "").strip():
+                raise LLMTruncatedError(
+                    f"truncated (done_reason=length) at num_predict={num_predict} "
+                    f"and again on retry at num_predict={retry_tokens}"
+                ) from None
+            raise
+        self.length_retry_successes += 1
+        return parsed
+
+
+def _ollama_done_reason(resp: httpx.Response) -> str | None:
+    try:
+        return resp.json().get("done_reason")
+    except Exception:
+        return None
+
+
+def _text_len(value: Any) -> int | None:
+    return len(value) if isinstance(value, str) else None
+
+
+def _fill_ollama_diag(diag: dict[str, Any], resp: httpx.Response, content: Any) -> None:
+    """Copy token counts / stop reason from an Ollama /api/chat reply (never the text)."""
+    try:
+        body = resp.json()
+        message = body.get("message") or {}
+        diag["done_reason"] = body.get("done_reason")
+        diag["content_chars"] = _text_len(content)
+        diag["thinking_chars"] = _text_len(message.get("thinking"))
+        diag["eval_count"] = body.get("eval_count")
+        diag["prompt_eval_count"] = body.get("prompt_eval_count")
+        diag["empty"] = not (content or "").strip() if isinstance(content, str) else True
+    except Exception:  # pragma: no cover - diagnostics only
+        pass
+
+
+def _fill_openai_diag(diag: dict[str, Any], resp: httpx.Response, content: Any) -> None:
+    """Copy finish reason / usage from an OpenAI-compatible reply (never the text)."""
+    try:
+        body = resp.json()
+        choice = (body.get("choices") or [{}])[0]
+        message = choice.get("message") or {}
+        usage = body.get("usage") or {}
+        diag["done_reason"] = choice.get("finish_reason")
+        diag["content_chars"] = _text_len(content)
+        diag["thinking_chars"] = _text_len(
+            message.get("reasoning_content") or message.get("reasoning")
+        )
+        diag["eval_count"] = usage.get("completion_tokens")
+        diag["prompt_eval_count"] = usage.get("prompt_tokens")
+        diag["empty"] = not (content or "").strip() if isinstance(content, str) else True
+    except Exception:  # pragma: no cover - diagnostics only
+        pass

@@ -12,6 +12,8 @@ from __future__ import annotations
 
 import json
 import os
+import threading
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 import uuid
@@ -62,6 +64,8 @@ class ARESLangGraphOrchestrator:
         thread_id: str | None = None,
         initial_elo: float = 1200.0,
         bug_collector: GeneratedBugDatasetStore | None = None,
+        save_every: int = 1,
+        final_exam_on_stop: bool = False,
     ) -> None:
         self.problems = problems if problems is not None else load_problems(exam=False)
         self.exam_problems = exam_problems if exam_problems is not None else load_problems(exam=True)
@@ -82,6 +86,15 @@ class ARESLangGraphOrchestrator:
         self.checkpointer = MemorySaver()
         self._turn_records: list[dict[str, Any]] = []
         self._exam_records: list[dict[str, Any]] = []
+        # Incremental saving / graceful stop
+        self.save_every = max(1, int(save_every))
+        self.final_exam_on_stop = bool(final_exam_on_stop)
+        self._stop_event = threading.Event()
+        self._stopped = False
+        self._max_turns = 0
+        self._progress: dict[str, Any] = {}
+        # Offset so llm_length_retr* counters cover the whole run (resumed runs included)
+        self._length_retry_offset = (0, 0)
 
         self.graph = self._build_langgraph()
 
@@ -352,6 +365,7 @@ class ARESLangGraphOrchestrator:
 
         # Store full turn logs outside LangGraph state to avoid O(N^2) MemorySaver snapshot bloat
         self._turn_records.append(record.model_dump())
+        self._save_turn(self._turn_records[-1], state)
         return {}
 
     def _node_periodic_external_exam(self, state: ARESGraphState) -> dict[str, Any]:
@@ -370,12 +384,18 @@ class ARESLangGraphOrchestrator:
             self.on_exam_complete(exam_res)
 
         self._exam_records.append(exam_res.model_dump())
+        self._write_exams()
         return {}
 
     def _route_after_memory_update(self, state: ARESGraphState) -> str:
         turn_id = state.get("turn_id", 0)
         max_turns = state.get("max_turns", 25)
         exam_interval = state.get("exam_interval", 25)
+
+        # Graceful stop: only ever at a turn boundary, i.e. here
+        if self._check_stop() and turn_id < max_turns:
+            self._stopped = True
+            return "run_exam" if self.final_exam_on_stop else "finish"
 
         if exam_interval > 0 and (turn_id % exam_interval == 0 or turn_id == max_turns):
             return "run_exam"
@@ -386,9 +406,147 @@ class ARESLangGraphOrchestrator:
     def _route_after_exam(self, state: ARESGraphState) -> str:
         turn_id = state.get("turn_id", 0)
         max_turns = state.get("max_turns", 25)
+        if self._stopped:
+            return "finish"
         if turn_id < max_turns:
             return "next_turn"
         return "finish"
+
+    # ---- incremental saving / graceful stop / resume helpers ----
+
+    def request_stop(self) -> None:
+        """Ask the run to stop at the next turn boundary (signal-handler safe)."""
+        self._stop_event.set()
+
+    def _check_stop(self) -> bool:
+        stop_file = self.output_dir / "STOP"
+        if stop_file.exists():
+            try:
+                stop_file.unlink()
+            except OSError:
+                pass
+            print("STOP file found, finishing after this turn and saving...")
+            self._stop_event.set()
+        return self._stop_event.is_set()
+
+    def _llm_clients(self) -> list[Any]:
+        """Distinct LLM clients of both agents (they may share one client)."""
+        clients: dict[int, Any] = {}
+        for agent in (self.attacker, self.defender):
+            client = getattr(agent, "llm_client", None)
+            if client is not None:
+                clients[id(client)] = client
+        return list(clients.values())
+
+    def _client_length_retry_totals(self) -> tuple[int, int]:
+        retries = successes = 0
+        for client in self._llm_clients():
+            r = getattr(client, "length_retries", 0)
+            ok = getattr(client, "length_retry_successes", 0)
+            retries += r if isinstance(r, int) else 0
+            successes += ok if isinstance(ok, int) else 0
+        return retries, successes
+
+    def _llm_length_retry_counters(self) -> dict[str, int]:
+        """Truncation resamples (done_reason=length) and how many produced parseable JSON."""
+        retries, successes = self._client_length_retry_totals()
+        return {
+            "llm_length_retries": self._length_retry_offset[0] + retries,
+            "llm_length_retry_successes": self._length_retry_offset[1] + successes,
+        }
+
+    def _reset_length_retry_offset(self, resume: bool) -> None:
+        """Count from 0 for a new run; continue the previous progress.json totals on --resume."""
+        prev_retries = prev_successes = 0
+        path = self.output_dir / "progress.json"
+        if resume and path.exists():
+            try:
+                prev = json.loads(path.read_text(encoding="utf-8"))
+                prev_retries = int(prev.get("llm_length_retries", 0) or 0)
+                prev_successes = int(prev.get("llm_length_retry_successes", 0) or 0)
+            except (ValueError, AttributeError, TypeError):
+                pass
+        now_retries, now_successes = self._client_length_retry_totals()
+        self._length_retry_offset = (prev_retries - now_retries, prev_successes - now_successes)
+
+    def _write_progress(self, status: str) -> None:
+        self._progress.update(self._llm_length_retry_counters())
+        self._progress["status"] = status
+        self._progress["updated_at"] = datetime.now(timezone.utc).isoformat()
+        self._atomic_write_text(
+            self.output_dir / "progress.json",
+            json.dumps(self._progress, indent=2, ensure_ascii=False) + "\n",
+        )
+
+    def _write_exams(self) -> None:
+        self._atomic_write_text(
+            self.output_dir / "external_exams.json",
+            json.dumps(self._exam_records, indent=2, ensure_ascii=False) + "\n",
+        )
+
+    def _save_turn(self, rec: dict[str, Any], state: ARESGraphState) -> None:
+        """Append one turn to the JSONL log (fsync), refresh progress.json, persist memory."""
+        turns_path = self.output_dir / "self_play_turns.jsonl"
+        with turns_path.open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
+            fh.flush()
+            os.fsync(fh.fileno())
+        self._progress.update(
+            {
+                "turns_done": len(self._turn_records),
+                "max_turns": self._max_turns,
+                "attacker_wins": state.get("attacker_wins", 0),
+                "defender_wins": state.get("defender_wins", 0),
+                "rejected_attacks": state.get("rejected_attacks", 0),
+                "attacker_llm_failures": state.get("attacker_llm_failures", 0),
+                "attacker_elo": state.get("attacker_elo", self.initial_elo),
+                "defender_elo": state.get("defender_elo", self.initial_elo),
+                "last_problem_id": rec.get("problem_id"),
+            }
+        )
+        self._write_progress("running")
+        # record_turn_memory already writes SQLite and (auto_export) the portable bundle.
+        # If auto_export is off, export the bundle every `save_every` turns.
+        if not self.memory.auto_export and len(self._turn_records) % self.save_every == 0:
+            self.memory.export_portable_bundle()
+
+    def _load_previous_run(self) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+        turns: list[dict[str, Any]] = []
+        seen: set[int] = set()
+        turns_path = self.output_dir / "self_play_turns.jsonl"
+        if turns_path.exists():
+            for line in turns_path.read_text(encoding="utf-8").splitlines():
+                try:
+                    t = json.loads(line)
+                except ValueError:
+                    continue  # truncated last line after a hard kill
+                if isinstance(t, dict) and t.get("turn_id") not in seen:
+                    seen.add(t.get("turn_id"))
+                    turns.append(t)
+        exams: list[dict[str, Any]] = []
+        exams_path = self.output_dir / "external_exams.json"
+        if exams_path.exists():
+            try:
+                exams = list(json.loads(exams_path.read_text(encoding="utf-8")))
+            except ValueError:
+                exams = []
+        return turns, exams
+
+    def _previous_memory_mode(self) -> str | None:
+        """memory_mode recorded in an earlier progress.json (None for older runs without it)."""
+        path = self.output_dir / "progress.json"
+        if not path.exists():
+            return None
+        try:
+            mode = json.loads(path.read_text(encoding="utf-8")).get("memory_mode")
+        except (ValueError, AttributeError):
+            return None
+        return mode if mode in ("on", "off") else None
+
+    @property
+    def memory_mode(self) -> str:
+        """'on' (normal learning) or 'off' (control run: no retrieval, no memory writes)."""
+        return "on" if getattr(self.memory, "memory_enabled", True) else "off"
 
     def get_graph_checkpoint_state(self) -> Any:
         """Inspect the latest LangGraph MemorySaver checkpoint for this thread."""
@@ -399,6 +557,7 @@ class ARESLangGraphOrchestrator:
         num_turns: int = 25,
         exam_interval: int = 25,
         run_baseline_exam: bool = True,
+        resume: bool = False,
     ) -> dict[str, Any]:
         """Execute the full LangGraph self-play loop and persist logs, exams, and scoreboard."""
         if num_turns < 0:
@@ -406,21 +565,13 @@ class ARESLangGraphOrchestrator:
         if num_turns > 0 and not self.problems:
             raise ValueError("Cannot run self-play with an empty arena problem list.")
 
-        self._turn_records = []
-        self._exam_records = []
-
-        if run_baseline_exam:
-            baseline_exam = self.exam_evaluator.run_exam(
-                after_turn=0,
-                attacker=self.attacker,
-                defender=self.defender,
-                memory=self.memory,
-                attacker_elo=self.initial_elo,
-                defender_elo=self.initial_elo,
-            )
-            if self.on_exam_complete:
-                self.on_exam_complete(baseline_exam)
-            self._exam_records.append(baseline_exam.model_dump())
+        self._stop_event.clear()
+        self._stopped = False
+        self._max_turns = num_turns
+        stale_stop = self.output_dir / "STOP"
+        if stale_stop.exists():
+            stale_stop.unlink()
+            print("Removed stale STOP file from the output directory.")
 
         initial_state: ARESGraphState = {
             "turn_id": 0,
@@ -435,20 +586,99 @@ class ARESLangGraphOrchestrator:
             "attacker_llm_failures": 0,
         }
 
-        if num_turns > 0:
-            recursion_limit = max(500, num_turns * 14)
-            final_state = self.graph.invoke(
-                initial_state,
-                config={
-                    "configurable": {"thread_id": self.thread_id},
-                    "recursion_limit": recursion_limit,
-                },
+        self._reset_length_retry_offset(resume)
+        if resume:
+            prev_mode = self._previous_memory_mode()
+            if prev_mode is not None and prev_mode != self.memory_mode:
+                raise ValueError(
+                    f"Cannot resume: the run in {self.output_dir} used memory_mode={prev_mode!r}, "
+                    f"but this run uses memory_mode={self.memory_mode!r}."
+                )
+            self._turn_records, self._exam_records = self._load_previous_run()
+            if not self._turn_records:
+                raise ValueError(f"Nothing to resume: no turns found in {self.output_dir}")
+            # Rewrite the log cleanly (drops a possibly truncated last line)
+            self._atomic_write_text(
+                self.output_dir / "self_play_turns.jsonl",
+                "".join(json.dumps(t, ensure_ascii=False) + "\n" for t in self._turn_records),
+            )
+            last = self._turn_records[-1]
+            vs = [t["verdict"] for t in self._turn_records]
+            initial_state.update(
+                {
+                    "turn_id": int(last["turn_id"]),
+                    "attacker_elo": last["attacker_elo_after"],
+                    "defender_elo": last["defender_elo_after"],
+                    "attacker_wins": sum(1 for v in vs if v["winner"] == "attacker"),
+                    "defender_wins": sum(1 for v in vs if v["winner"] == "defender"),
+                    "draws": sum(1 for v in vs if v["winner"] == "draw"),
+                    "attacker_llm_failures": sum(
+                        1 for v in vs if v.get("attacker_llm_failed", False)
+                    ),
+                    "rejected_attacks": sum(
+                        1
+                        for v in vs
+                        if v.get("defender_skipped", False)
+                        and not v.get("attacker_llm_failed", False)
+                    ),
+                }
             )
         else:
-            final_state = initial_state
+            self._turn_records = []
+            self._exam_records = []
+            (self.output_dir / "self_play_turns.jsonl").write_text("", encoding="utf-8")
+            if not self.memory.memory_enabled:
+                # Control run: create the (empty) store bundle up front so reports find it
+                self.memory.export_portable_bundle()
+            if run_baseline_exam:
+                baseline_exam = self.exam_evaluator.run_exam(
+                    after_turn=0,
+                    attacker=self.attacker,
+                    defender=self.defender,
+                    memory=self.memory,
+                    attacker_elo=self.initial_elo,
+                    defender_elo=self.initial_elo,
+                )
+                if self.on_exam_complete:
+                    self.on_exam_complete(baseline_exam)
+                self._exam_records.append(baseline_exam.model_dump())
+            self._write_exams()
+
+        self._progress = {
+            "memory_mode": self.memory_mode,
+            "turns_done": len(self._turn_records),
+            "max_turns": num_turns,
+            "attacker_wins": initial_state["attacker_wins"],
+            "defender_wins": initial_state["defender_wins"],
+            "rejected_attacks": initial_state["rejected_attacks"],
+            "attacker_llm_failures": initial_state["attacker_llm_failures"],
+            "attacker_elo": initial_state["attacker_elo"],
+            "defender_elo": initial_state["defender_elo"],
+            "last_problem_id": (
+                self._turn_records[-1]["problem_id"] if self._turn_records else None
+            ),
+        }
+        self._write_progress("running")
+
+        try:
+            if num_turns > initial_state["turn_id"]:
+                recursion_limit = max(500, num_turns * 14)
+                final_state = self.graph.invoke(
+                    initial_state,
+                    config={
+                        "configurable": {"thread_id": self.thread_id},
+                        "recursion_limit": recursion_limit,
+                    },
+                )
+            else:
+                final_state = initial_state
+        except KeyboardInterrupt:
+            self._write_progress("stopped")  # second Ctrl+C: keep what is already saved
+            raise
         self.memory.flush_cognee()
 
         summary = self._persist_outputs(final_state)
+        self._write_progress("stopped" if self._stopped else "finished")
         return summary
 
     @staticmethod
@@ -565,6 +795,20 @@ class ARESLangGraphOrchestrator:
                 "json": str(pre_post_json_path),
                 "markdown": str(pre_post_md_path),
             }
+        elif self._stopped:
+            pre_post_note = (
+                "No later exam exists (run stopped early before another exam completed); "
+                "only the baseline exam is available, so no pre/post comparison was computed."
+            )
+            self._atomic_write_text(
+                self.output_dir / "pre_post_comparison.json",
+                json.dumps({"note": pre_post_note}, indent=2) + "\n",
+            )
+            exam_improvement = {}
+            pre_post_report_paths = {"note": pre_post_note}
+            md_stale = self.output_dir / "pre_post_comparison.md"
+            if md_stale.exists():
+                md_stale.unlink()
         else:
             # Remove stale pre/post files from earlier multi-exam runs in the same output_dir
             for stale_name in ("pre_post_comparison.json", "pre_post_comparison.md"):
@@ -608,15 +852,25 @@ class ARESLangGraphOrchestrator:
             "total_nodes": len(self.memory.nodes),
             "total_edges": len(self.memory.edges),
             "total_episodes": len(self.memory.episodes),
+            "memory_mode": self.memory_mode,
         }
 
+        try:
+            self.memory.export_portable_bundle()
+        except Exception:  # never lose a finished run because the bundle export failed
+            pass
+
         scoreboard = {
+            "memory_mode": self.memory_mode,
+            "stopped_early": self._stopped,
+            "turns_requested": self._max_turns,
             "total_turns": total_turns,
             "attacker_wins": final_state.get("attacker_wins", 0),
             "defender_wins": final_state.get("defender_wins", 0),
             "draws": final_state.get("draws", 0),
             "rejected_attacks": final_state.get("rejected_attacks", rejected_turns),
             "attacker_llm_failures": final_state.get("attacker_llm_failures", llm_failure_turns),
+            **self._llm_length_retry_counters(),
             "defended_turns": n_defended,
             "attacker_final_elo": final_state.get("attacker_elo", self.initial_elo),
             "defender_final_elo": final_state.get("defender_elo", self.initial_elo),

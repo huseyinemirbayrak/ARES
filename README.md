@@ -139,3 +139,65 @@ Get-Content .\outputs\pre_post_comparison.md
 - `--embedding-provider`, `--embedding-model`, `--embedding-dimensions`, `--cognee-search-type`, `--cognify-interval`: Gerçek Cognee ayarları.
 - `--llm-mode {auto,ollama,openai_compatible,adaptive_local}`, `--base-url`, `--api-key`, `--llm-timeout`, `--num-ctx`: LLM sağlayıcı ve bağlam penceresi ayarları.
 - `--strict-llm` / `--no-strict-llm`, `--blind-attacker` / `--no-blind-attacker`, `--blind-defender` / `--no-blind-defender`: Bilimsel değerlendirme ve kapalı-kutu test ayarları (`--strict-llm` varsayılan olarak açıktır).
+
+## Run, stop and resume
+
+Every turn is saved as it finishes: `self_play_turns.jsonl` (append + fsync), `progress.json`
+(status `running` / `stopped` / `finished`), `external_exams.json` (after each exam) and the memory store.
+A crash or `kill -9` loses at most the turn in progress.
+
+```bash
+# start a run
+uv run python run_ares.py --turns 100 --exam-interval 25 --output-dir outputs --memory-dir memory_store --fresh-memory
+
+# stop cleanly at the next turn boundary (any one of these)
+#   Ctrl+C once (a second Ctrl+C aborts immediately), or: kill -TERM <pid>
+touch outputs/STOP            # removed automatically when honoured
+
+# continue the same run up to 100 turns TOTAL (never combine with --fresh-memory)
+uv run python run_ares.py --turns 100 --exam-interval 25 --output-dir outputs --memory-dir memory_store --resume
+```
+
+A stopped run skips the final exam by default (add `--final-exam-on-stop` to run one) and writes all
+final reports; the terminal summary says `STOPPED EARLY at turn X of Y`. `--resume` reuses the baseline
+exam, ELO and counters; problems follow `(turn_id - 1) % len(problems)`, so order continues unchanged.
+Use the same `--output-dir`/`--memory-dir`. `--save-every N` sets the memory bundle export cadence when
+`auto_export_portable_snapshot` is off (default 1).
+
+## Memory mode (control run)
+
+`--memory-mode {on,off}` (default `on`, the normal behaviour). `off` plays the same game with memory
+switched off, as a control run to compare against an `on` run:
+
+- nothing is retrieved: every Attacker/Defender prompt (arena and exams) shows the cold-start line
+  `No prior episodic memories recorded yet.`
+- no turn is written to memory; the store is still created, empty (KG nodes = 0)
+- the referee, ELO, exams, turn log, `progress.json`, `--resume` and reports work as usual;
+  `progress.json` and `scoreboard_summary.json` record `"memory_mode"`
+- reflexion is still computed; it is deterministic (no LLM call), so nothing is wasted
+
+```bash
+uv run python run_ares.py --turns 100 --exam-interval 50 --fresh-memory --memory-mode on  --output-dir outputs_on  --memory-dir memory_on
+uv run python run_ares.py --turns 100 --exam-interval 50 --fresh-memory --memory-mode off --output-dir outputs_off --memory-dir memory_off
+```
+
+`off` needs an empty store (use `--fresh-memory` or a new `--memory-dir`; `--import-memory` is refused),
+and `--resume` refuses to continue a run with the other memory mode.
+
+## Exam statistics: paired bootstrap + McNemar
+
+`scripts/bootstrap_report.py` reads only `<run>/external_exams.json` and writes one markdown report.
+For each run it pairs the first and last exam problem by problem (a missing middle exam is fine) and
+reports, for full repair, bug detection, classification and attacker valid-bug rate: first, last,
+difference, 95% bootstrap interval, gains/losses and exact McNemar p. With several runs it adds the
+difference-in-differences against the control (`off`, else the last run). An interval that contains 0
+is "kanıtlanamadı", otherwise "anlamlı".
+
+```bash
+uv run python scripts/bootstrap_report.py --runs on=outputs_mm_on_100 off=outputs_mm_off_100 \
+    --seed 42 --resamples 10000 --out bootstrap_report.md \
+    --compare-report reports/04_memory_mode_100/report_memory_on_vs_off.md   # optional consistency check
+```
+
+`--compare-report` checks the exam rates, repair gains/losses and exam p-value of an existing ON vs OFF
+report and adds a `TUTARSIZLIK` section if anything differs.

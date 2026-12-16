@@ -1,0 +1,13 @@
+{
+  "turns_done": 100,
+  "max_turns": 100,
+  "attacker_wins": 5,
+  "defender_wins": 58,
+  "rejected_attacks": 27,
+  "attacker_llm_failures": 10,
+  "attacker_elo": 899.26,
+  "defender_elo": 1336.09,
+  "last_problem_id": "MLCQ-TD-004",
+  "status": "finished",
+  "updated_at": "2026-12-14T02:40:35.690123+00:00"
+}

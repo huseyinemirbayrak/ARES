@@ -1,0 +1,447 @@
+{
+  "schema": "ares-memory-learning-report-1.0",
+  "generated_at": "2026-12-15T04:17:07.007924+00:00",
+  "memory_backend": "local_graph",
+  "store_dir": "memory_fix_off_100",
+  "totals": {
+    "episodes": 0,
+    "knowledge_graph_nodes": 0,
+    "knowledge_graph_edges": 0,
+    "tracked_attack_strategies": 0,
+    "defender_defect_categories": 0
+  },
+  "health": {
+    "max_prompt_chars": 7302,
+    "max_prompt_tokens_estimate": 2282,
+    "chars_per_token_estimate": 3.2,
+    "num_ctx": 8192,
+    "store_files_kb": {
+      "sqlite": 28.0,
+      "bundle_json": 0.8
+    },
+    "warnings": [
+      "Defender has only 0 usable lesson episode(s)."
+    ]
+  },
+  "attacker": {
+    "episodes_by_outcome": {},
+    "valid_attack_share_pct": null,
+    "winning_attacks": [],
+    "caught_attacks": [],
+    "top_strategies": [],
+    "recent_in_context_lessons": []
+  },
+  "defender": {
+    "usable_lesson_episodes": 0,
+    "verified_repair_lessons": 0,
+    "failed_repair_lessons": 0,
+    "excluded_episodes": {},
+    "excluded_legacy_in_context_lessons": 0,
+    "knowledge_by_defect": {},
+    "verified_repairs": [],
+    "failed_repairs": [],
+    "recent_in_context_lessons": []
+  },
+  "retrieval_preview": [
+    {
+      "problem_id": "EXAM-TD-101",
+      "function_name": "max_negative_dip",
+      "attacker_memories": [],
+      "attacker_prompt_chars": 6566,
+      "defender_memories": [],
+      "defender_prompt_chars": 6710
+    },
+    {
+      "problem_id": "EXAM-TD-102",
+      "function_name": "compute_throttled_bill",
+      "attacker_memories": [],
+      "attacker_prompt_chars": 6673,
+      "defender_memories": [],
+      "defender_prompt_chars": 6824
+    },
+    {
+      "problem_id": "EXAM-TD-103",
+      "function_name": "top_n_players",
+      "attacker_memories": [],
+      "attacker_prompt_chars": 6886,
+      "defender_memories": [],
+      "defender_prompt_chars": 7060
+    },
+    {
+      "problem_id": "EXAM-TD-104",
+      "function_name": "bundle_packets",
+      "attacker_memories": [],
+      "attacker_prompt_chars": 6744,
+      "defender_memories": [],
+      "defender_prompt_chars": 6931
+    },
+    {
+      "problem_id": "EXAM-TD-105",
+      "function_name": "reserve_memory_blocks",
+      "attacker_memories": [],
+      "attacker_prompt_chars": 7206,
+      "defender_memories": [],
+      "defender_prompt_chars": 7302
+    },
+    {
+      "problem_id": "EXAM-TD-106",
+      "function_name": "compare_api_versions",
+      "attacker_memories": [],
+      "attacker_prompt_chars": 6955,
+      "defender_memories": [],
+      "defender_prompt_chars": 7103
+    },
+    {
+      "problem_id": "EXAM-TD-107",
+      "function_name": "count_passing_scores",
+      "attacker_memories": [],
+      "attacker_prompt_chars": 6376,
+      "defender_memories": [],
+      "defender_prompt_chars": 6529
+    },
+    {
+      "problem_id": "EXAM-TD-108",
+      "function_name": "last_n_items",
+      "attacker_memories": [],
+      "attacker_prompt_chars": 6324,
+      "defender_memories": [],
+      "defender_prompt_chars": 6485
+    },
+    {
+      "problem_id": "EXAM-TD-109",
+      "function_name": "days_in_range",
+      "attacker_memories": [],
+      "attacker_prompt_chars": 6245,
+      "defender_memories": [],
+      "defender_prompt_chars": 6407
+    },
+    {
+      "problem_id": "EXAM-TD-110",
+      "function_name": "bucket_index",
+      "attacker_memories": [],
+      "attacker_prompt_chars": 6399,
+      "defender_memories": [],
+      "defender_prompt_chars": 6560
+    },
+    {
+      "problem_id": "EXAM-TD-111",
+      "function_name": "paginate",
+      "attacker_memories": [],
+      "attacker_prompt_chars": 6505,
+      "defender_memories": [],
+      "defender_prompt_chars": 6678
+    },
+    {
+      "problem_id": "EXAM-TD-112",
+      "function_name": "ticket_price",
+      "attacker_memories": [],
+      "attacker_prompt_chars": 6176,
+      "defender_memories": [],
+      "defender_prompt_chars": 6337
+    },
+    {
+      "problem_id": "EXAM-TD-113",
+      "function_name": "find_insert_position",
+      "attacker_memories": [],
+      "attacker_prompt_chars": 6501,
+      "defender_memories": [],
+      "defender_prompt_chars": 6662
+    },
+    {
+      "problem_id": "EXAM-TD-114",
+      "function_name": "is_leap_year",
+      "attacker_memories": [],
+      "attacker_prompt_chars": 6264,
+      "defender_memories": [],
+      "defender_prompt_chars": 6381
+    },
+    {
+      "problem_id": "EXAM-TD-115",
+      "function_name": "average_or_none",
+      "attacker_memories": [],
+      "attacker_prompt_chars": 6253,
+      "defender_memories": [],
+      "defender_prompt_chars": 6409
+    },
+    {
+      "problem_id": "EXAM-TD-116",
+      "function_name": "first_word",
+      "attacker_memories": [],
+      "attacker_prompt_chars": 6263,
+      "defender_memories": [],
+      "defender_prompt_chars": 6433
+    },
+    {
+      "problem_id": "EXAM-TD-117",
+      "function_name": "pairwise_differences",
+      "attacker_memories": [],
+      "attacker_prompt_chars": 6305,
+      "defender_memories": [],
+      "defender_prompt_chars": 6540
+    },
+    {
+      "problem_id": "EXAM-TD-118",
+      "function_name": "join_names",
+      "attacker_memories": [],
+      "attacker_prompt_chars": 6346,
+      "defender_memories": [],
+      "defender_prompt_chars": 6441
+    },
+    {
+      "problem_id": "EXAM-TD-119",
+      "function_name": "max_gap",
+      "attacker_memories": [],
+      "attacker_prompt_chars": 6361,
+      "defender_memories": [],
+      "defender_prompt_chars": 6502
+    },
+    {
+      "problem_id": "EXAM-TD-120",
+      "function_name": "initials",
+      "attacker_memories": [],
+      "attacker_prompt_chars": 6214,
+      "defender_memories": [],
+      "defender_prompt_chars": 6386
+    },
+    {
+      "problem_id": "EXAM-TD-121",
+      "function_name": "median",
+      "attacker_memories": [],
+      "attacker_prompt_chars": 6379,
+      "defender_memories": [],
+      "defender_prompt_chars": 6488
+    },
+    {
+      "problem_id": "EXAM-TD-122",
+      "function_name": "min_balance",
+      "attacker_memories": [],
+      "attacker_prompt_chars": 6461,
+      "defender_memories": [],
+      "defender_prompt_chars": 6620
+    },
+    {
+      "problem_id": "EXAM-TD-123",
+      "function_name": "safe_divide",
+      "attacker_memories": [],
+      "attacker_prompt_chars": 6234,
+      "defender_memories": [],
+      "defender_prompt_chars": 6397
+    },
+    {
+      "problem_id": "EXAM-TD-124",
+      "function_name": "largest_loss",
+      "attacker_memories": [],
+      "attacker_prompt_chars": 6270,
+      "defender_memories": [],
+      "defender_prompt_chars": 6498
+    },
+    {
+      "problem_id": "EXAM-TD-125",
+      "function_name": "sign_label",
+      "attacker_memories": [],
+      "attacker_prompt_chars": 6193,
+      "defender_memories": [],
+      "defender_prompt_chars": 6355
+    },
+    {
+      "problem_id": "EXAM-TD-126",
+      "function_name": "product_of_list",
+      "attacker_memories": [],
+      "attacker_prompt_chars": 6205,
+      "defender_memories": [],
+      "defender_prompt_chars": 6385
+    },
+    {
+      "problem_id": "EXAM-TD-127",
+      "function_name": "clamp_temperature",
+      "attacker_memories": [],
+      "attacker_prompt_chars": 6303,
+      "defender_memories": [],
+      "defender_prompt_chars": 6493
+    },
+    {
+      "problem_id": "EXAM-TD-128",
+      "function_name": "max_profit_trade",
+      "attacker_memories": [],
+      "attacker_prompt_chars": 6437,
+      "defender_memories": [],
+      "defender_prompt_chars": 6575
+    },
+    {
+      "problem_id": "EXAM-TD-129",
+      "function_name": "split_bill",
+      "attacker_memories": [],
+      "attacker_prompt_chars": 6394,
+      "defender_memories": [],
+      "defender_prompt_chars": 6503
+    },
+    {
+      "problem_id": "EXAM-TD-130",
+      "function_name": "percent_string",
+      "attacker_memories": [],
+      "attacker_prompt_chars": 6188,
+      "defender_memories": [],
+      "defender_prompt_chars": 6354
+    },
+    {
+      "problem_id": "EXAM-TD-131",
+      "function_name": "average_rating",
+      "attacker_memories": [],
+      "attacker_prompt_chars": 6283,
+      "defender_memories": [],
+      "defender_prompt_chars": 6447
+    },
+    {
+      "problem_id": "EXAM-TD-132",
+      "function_name": "celsius_to_fahrenheit",
+      "attacker_memories": [],
+      "attacker_prompt_chars": 6225,
+      "defender_memories": [],
+      "defender_prompt_chars": 6375
+    },
+    {
+      "problem_id": "EXAM-TD-133",
+      "function_name": "apply_tax",
+      "attacker_memories": [],
+      "attacker_prompt_chars": 6208,
+      "defender_memories": [],
+      "defender_prompt_chars": 6378
+    },
+    {
+      "problem_id": "EXAM-TD-134",
+      "function_name": "weighted_score",
+      "attacker_memories": [],
+      "attacker_prompt_chars": 6370,
+      "defender_memories": [],
+      "defender_prompt_chars": 6531
+    },
+    {
+      "problem_id": "EXAM-TD-135",
+      "function_name": "round_to_nearest",
+      "attacker_memories": [],
+      "attacker_prompt_chars": 6234,
+      "defender_memories": [],
+      "defender_prompt_chars": 6379
+    },
+    {
+      "problem_id": "EXAM-TD-136",
+      "function_name": "most_frequent_word",
+      "attacker_memories": [],
+      "attacker_prompt_chars": 6572,
+      "defender_memories": [],
+      "defender_prompt_chars": 6725
+    },
+    {
+      "problem_id": "EXAM-TD-137",
+      "function_name": "unique_in_order",
+      "attacker_memories": [],
+      "attacker_prompt_chars": 6308,
+      "defender_memories": [],
+      "defender_prompt_chars": 6366
+    },
+    {
+      "problem_id": "EXAM-TD-138",
+      "function_name": "rank_scores",
+      "attacker_memories": [],
+      "attacker_prompt_chars": 6309,
+      "defender_memories": [],
+      "defender_prompt_chars": 6469
+    },
+    {
+      "problem_id": "EXAM-TD-139",
+      "function_name": "count_distinct_pairs",
+      "attacker_memories": [],
+      "attacker_prompt_chars": 6522,
+      "defender_memories": [],
+      "defender_prompt_chars": 6616
+    },
+    {
+      "problem_id": "EXAM-TD-140",
+      "function_name": "latest_event_per_user",
+      "attacker_memories": [],
+      "attacker_prompt_chars": 6681,
+      "defender_memories": [],
+      "defender_prompt_chars": 6833
+    },
+    {
+      "problem_id": "EXAM-TD-141",
+      "function_name": "second_largest",
+      "attacker_memories": [],
+      "attacker_prompt_chars": 6345,
+      "defender_memories": [],
+      "defender_prompt_chars": 6500
+    },
+    {
+      "problem_id": "EXAM-TD-142",
+      "function_name": "merge_sorted_unique",
+      "attacker_memories": [],
+      "attacker_prompt_chars": 6671,
+      "defender_memories": [],
+      "defender_prompt_chars": 6768
+    },
+    {
+      "problem_id": "EXAM-TD-143",
+      "function_name": "running_totals",
+      "attacker_memories": [],
+      "attacker_prompt_chars": 6222,
+      "defender_memories": [],
+      "defender_prompt_chars": 6386
+    },
+    {
+      "problem_id": "EXAM-TD-144",
+      "function_name": "collect_tags",
+      "attacker_memories": [],
+      "attacker_prompt_chars": 6450,
+      "defender_memories": [],
+      "defender_prompt_chars": 6583
+    },
+    {
+      "problem_id": "EXAM-TD-145",
+      "function_name": "cart_total_after_returns",
+      "attacker_memories": [],
+      "attacker_prompt_chars": 6568,
+      "defender_memories": [],
+      "defender_prompt_chars": 6720
+    },
+    {
+      "problem_id": "EXAM-TD-146",
+      "function_name": "longest_streak",
+      "attacker_memories": [],
+      "attacker_prompt_chars": 6377,
+      "defender_memories": [],
+      "defender_prompt_chars": 6506
+    },
+    {
+      "problem_id": "EXAM-TD-147",
+      "function_name": "apply_discounts_once",
+      "attacker_memories": [],
+      "attacker_prompt_chars": 6536,
+      "defender_memories": [],
+      "defender_prompt_chars": 6666
+    },
+    {
+      "problem_id": "EXAM-TD-148",
+      "function_name": "simulate_queue",
+      "attacker_memories": [],
+      "attacker_prompt_chars": 6510,
+      "defender_memories": [],
+      "defender_prompt_chars": 6669
+    },
+    {
+      "problem_id": "EXAM-TD-149",
+      "function_name": "inventory_levels",
+      "attacker_memories": [],
+      "attacker_prompt_chars": 6486,
+      "defender_memories": [],
+      "defender_prompt_chars": 6638
+    },
+    {
+      "problem_id": "EXAM-TD-150",
+      "function_name": "moving_average",
+      "attacker_memories": [],
+      "attacker_prompt_chars": 6647,
+      "defender_memories": [],
+      "defender_prompt_chars": 6798
+    }
+  ]
+}

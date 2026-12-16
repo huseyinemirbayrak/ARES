@@ -7,10 +7,13 @@ and on-demand Cognee Portable Memory export/import/merge/inspection (`.json` and
 from __future__ import annotations
 
 import argparse
+import json
 import logging
 from pathlib import Path
 import shutil
+import signal
 import sys
+import threading
 from typing import Any
 import yaml
 from rich.console import Console
@@ -20,7 +23,7 @@ from rich.table import Table
 
 from ares.agents.attacker import AttackerAgent
 from ares.agents.defender import DefenderAgent
-from ares.agents.llm_client import LocalLLMClient, infer_llm_provider
+from ares.agents.llm_client import DEFAULT_LLM_CALL_LOG, LocalLLMClient, infer_llm_provider
 from ares.datasets.adapter import PlugAndPlayDatasetAdapter
 from ares.datasets.bug_collector import GeneratedBugDatasetStore
 from ares.datasets.loader import load_problems
@@ -209,6 +212,33 @@ def build_parser(cfg: dict[str, Any] | None = None) -> argparse.ArgumentParser:
         help="Start with a clean memory store to observe full cold-start to Turn-N learning curve",
     )
 
+    parser.add_argument(
+        "--memory-mode",
+        choices=["on", "off"],
+        default="on",
+        help="'on' (default): agents retrieve and store memories. 'off': control run for comparison; "
+        "nothing is retrieved into prompts and no turn is written to memory (store stays empty).",
+    )
+
+    parser.add_argument(
+        "--resume",
+        action="store_true",
+        help="Continue an interrupted/stopped run in the same --output-dir and --memory-dir "
+        "(plays up to --turns total). Cannot be combined with --fresh-memory.",
+    )
+    parser.add_argument(
+        "--save-every",
+        type=int,
+        default=1,
+        help="Export the memory bundle every N turns when auto-export is off (default 1). "
+        "Turn logs and progress.json are always written every turn.",
+    )
+    parser.add_argument(
+        "--final-exam-on-stop",
+        action="store_true",
+        help="Run one last external exam when the run is stopped early (skipped by default).",
+    )
+
     # Local LLM Controls
     parser.add_argument(
         "--llm-mode",
@@ -245,6 +275,17 @@ def build_parser(cfg: dict[str, Any] | None = None) -> argparse.ArgumentParser:
         type=float,
         default=float(llm_cfg.get("timeout_seconds", 60.0)),
         help="HTTP timeout in seconds for each LLM call (default from game_config.yaml: 60.0)",
+    )
+    parser.add_argument(
+        "--log-llm-calls",
+        nargs="?",
+        const=str(DEFAULT_LLM_CALL_LOG),
+        default=None,
+        metavar="PATH",
+        help=(
+            "Append one JSON line per LLM call (role, sizes, done_reason, token counts, "
+            f"duration; never prompt text) to PATH (default when given: {DEFAULT_LLM_CALL_LOG}). Off by default."
+        ),
     )
     parser.add_argument(
         "--num-ctx",
@@ -555,6 +596,32 @@ def main(argv: list[str] | None = None) -> int:
     if args.memory_report:
         return _handle_memory_report(args.memory_report, args.memory_report_out, args.num_ctx)
 
+    if args.resume and args.fresh_memory:
+        console.print(
+            "[bold red]--resume cannot be combined with --fresh-memory[/bold red] "
+            "(resuming needs the existing memory store)."
+        )
+        return 2
+    if args.resume:
+        prev_turns = Path(args.output_dir) / "self_play_turns.jsonl"
+        if not prev_turns.exists() or prev_turns.stat().st_size == 0:
+            console.print(
+                f"[bold red]Nothing to resume:[/bold red] no previous run found in `{args.output_dir}` "
+                f"(missing or empty self_play_turns.jsonl)."
+            )
+            return 1
+        prev_progress = Path(args.output_dir) / "progress.json"
+        try:
+            prev_mode = json.loads(prev_progress.read_text(encoding="utf-8")).get("memory_mode")
+        except (OSError, ValueError, AttributeError):
+            prev_mode = None
+        if prev_mode in ("on", "off") and prev_mode != args.memory_mode:
+            console.print(
+                f"[bold red]Cannot resume:[/bold red] the run in `{args.output_dir}` used "
+                f"--memory-mode {prev_mode}, but this call uses --memory-mode {args.memory_mode}."
+            )
+            return 2
+
     memory_dir = Path(args.memory_dir)
     if args.fresh_memory and memory_dir.exists():
         for f in memory_dir.glob("*"):
@@ -600,6 +667,7 @@ def main(argv: list[str] | None = None) -> int:
         cognify_interval=args.cognify_interval,
         top_k_memories=int(mem_cfg.get("top_k_memories", 4)),
         auto_export=bool(mem_cfg.get("auto_export_portable_snapshot", True)),
+        memory_enabled=args.memory_mode == "on",
     )
 
     try:
@@ -638,6 +706,15 @@ def main(argv: list[str] | None = None) -> int:
             return 0
 
         # 5. Pre-run Memory Import (if requested alongside a self-play run)
+        if args.memory_mode == "off" and (
+            args.import_memory or memory.episodes or memory.nodes
+        ):
+            console.print(
+                "[bold red]--memory-mode off needs an empty memory store[/bold red] "
+                f"(`{memory.bundle_path}` holds {len(memory.episodes)} episode(s); "
+                "--import-memory is not allowed). Pass --fresh-memory or a new --memory-dir."
+            )
+            return 2
         if args.import_memory:
             summary_loaded = memory.import_portable_bundle(
                 args.import_memory, mode=args.import_mode
@@ -663,6 +740,8 @@ def main(argv: list[str] | None = None) -> int:
             timeout_seconds=args.llm_timeout,
             api_key=args.api_key,
             num_ctx=args.num_ctx,
+            call_log_path=args.log_llm_calls,
+            call_log_role="attacker",
         )
         defender_llm = LocalLLMClient(
             provider=defender_provider,
@@ -673,6 +752,8 @@ def main(argv: list[str] | None = None) -> int:
             timeout_seconds=args.llm_timeout,
             api_key=args.api_key,
             num_ctx=args.num_ctx,
+            call_log_path=args.log_llm_calls,
+            call_log_role="defender",
         )
 
         attacker = AttackerAgent(
@@ -728,7 +809,8 @@ def main(argv: list[str] | None = None) -> int:
                 f"Memory Backend: {backend_badge}\n"
                 f"Memory Status: [dim]{memory.backend_status_reason}[/dim]\n"
                 f"Referee: [bold cyan]100% Deterministic Subprocess-Isolated ({referee.min_broken_tests}-{referee.max_broken_tests} Broken Rule)[/bold cyan] | "
-                f"Strict LLM: [bold]{'ON' if args.strict_llm else 'OFF'}[/bold]\n"
+                f"Strict LLM: [bold]{'ON' if args.strict_llm else 'OFF'}[/bold] | "
+                f"Memory Mode: [bold]{args.memory_mode.upper()}[/bold]\n"
                 f"Turns: [bold]{args.turns}[/bold] | External Exam Interval: [bold]{args.exam_interval}[/bold] | "
                 f"Blind Mode: Attacker=[bold]{'ON' if args.blind_attacker else 'OFF'}[/bold], "
                 f"Defender=[bold]{'ON' if args.blind_defender else 'OFF'}[/bold] | "
@@ -811,13 +893,40 @@ def main(argv: list[str] | None = None) -> int:
             on_exam_complete=handle_exam,
             initial_elo=float(sp_cfg.get("elo_initial_rating", 1200.0)),
             bug_collector=bug_collector,
+            save_every=args.save_every,
+            final_exam_on_stop=args.final_exam_on_stop,
         )
 
-        scoreboard = orchestrator.run_self_play(
-            num_turns=args.turns,
-            exam_interval=args.exam_interval,
-            run_baseline_exam=bool(sp_cfg.get("run_baseline_exam", True)),
-        )
+        # First Ctrl+C / SIGTERM: stop at the next turn boundary. Second Ctrl+C: abort now.
+        stop_state = {"requested": False}
+
+        def _on_stop_signal(signum, frame):  # noqa: ARG001
+            if stop_state["requested"] and signum == signal.SIGINT:
+                raise KeyboardInterrupt
+            stop_state["requested"] = True
+            console.print("Stop requested, finishing the current turn then saving...")
+            orchestrator.request_stop()
+
+        old_handlers: dict[int, Any] = {}
+        if threading.current_thread() is threading.main_thread():
+            for sig in (signal.SIGINT, signal.SIGTERM):
+                old_handlers[sig] = signal.signal(sig, _on_stop_signal)
+        try:
+            scoreboard = orchestrator.run_self_play(
+                num_turns=args.turns,
+                exam_interval=args.exam_interval,
+                run_baseline_exam=bool(sp_cfg.get("run_baseline_exam", True)),
+                resume=args.resume,
+            )
+        except KeyboardInterrupt:
+            console.print(
+                "[bold red]Aborted.[/bold red] Everything up to the last completed turn is saved; "
+                "progress.json status = stopped. Continue with --resume."
+            )
+            return 130
+        finally:
+            for sig, handler in old_handlers.items():
+                signal.signal(sig, handler)
 
         if args.append_to_exam_benchmark:
             if bug_collector is None:
@@ -952,9 +1061,16 @@ def main(argv: list[str] | None = None) -> int:
             )
         else:
             gen_block = ""
+        stop_line = (
+            f"[bold yellow]STOPPED EARLY at turn {scoreboard['total_turns']} "
+            f"of {scoreboard['turns_requested']}[/bold yellow] (continue with --resume)\n"
+            if scoreboard.get("stopped_early")
+            else ""
+        )
         console.print(
             Panel.fit(
                 f"[bold green]Self-Play & External Exam Summary[/bold green]\n"
+                f"{stop_line}"
                 f"• Winner Scoreboard: Attacker Wins = [bold red]{scoreboard['attacker_wins']}[/bold red] | "
                 f"Defender Wins = [bold green]{scoreboard['defender_wins']}[/bold green] | "
                 f"Draws = {scoreboard['draws']} | "
