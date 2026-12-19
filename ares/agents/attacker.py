@@ -185,7 +185,7 @@ class AttackerAgent:
             return False, "Missing or empty `mutated_code`"
         try:
             tree = ast.parse(code)
-        except SyntaxError as exc:
+        except (SyntaxError, UnicodeEncodeError, ValueError) as exc:
             return False, f"SyntaxError in mutated_code: {exc}"
         has_fn = any(
             isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name == problem.function_name

@@ -29,3 +29,11 @@ Tüm ayrık Arena problemleri (8 MLCQ + 40 QuixBugs + 12 Agent-Green + 5 CleanVu
 `qwen3.5:9b`, 100 tur, sınav Turn 0 / 50 / 100; tek fark `--memory-mode on|off`.
 - [Hafıza Açık vs Kapalı Karşılaştırması](04_memory_mode_100/report_memory_on_vs_off.md)
 - [Hafıza açık koşu analizi](04_memory_mode_100/analysis_memory_on.md) · [Hafıza kapalı koşu analizi](04_memory_mode_100/analysis_memory_off.md)
+
+## 5. 4 LLM × 100 Tur + 57 Görülmemiş Sınav (`05_memory_100_allnew`)
+Arena = 8 MLCQ (`100 tur`) · Dış Sınav = `all_new` (`57 problem`: Turn 0 & Turn 100) · `strict_llm=True`, `hide_test_results=True`, `--memory-mode on|off` (`qwen3.5:9b` yalnızca `ON`).
+- [4 Model Genel Karşılaştırma Özeti](05_memory_100_allnew/report_comparison.md)
+- [qwen2.5-coder:7b](05_memory_100_allnew/report_qwen2_5_coder_7b.md) ([bootstrap](05_memory_100_allnew/bootstrap_qwen2_5_coder_7b.md))
+- [llama3.1:8b](05_memory_100_allnew/report_llama3_1_8b.md) ([bootstrap](05_memory_100_allnew/bootstrap_llama3_1_8b.md))
+- [qwen3:8b](05_memory_100_allnew/report_qwen3_8b.md) ([bootstrap](05_memory_100_allnew/bootstrap_qwen3_8b.md))
+- [qwen3.5:9b (ON)](05_memory_100_allnew/report_qwen3_5_9b.md) ([bootstrap](05_memory_100_allnew/bootstrap_qwen3_5_9b.md))
