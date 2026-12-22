@@ -47,6 +47,46 @@ from ares.models import (
 from ares.referee.deterministic_referee import DeterministicReferee
 
 
+STANDARD_PROTOCOL_ID = "exam_t0_100_turns_exam_t100"
+STANDARD_TURNS = 100
+STANDARD_EXAM_INTERVAL = 100
+STANDARD_EXAM_TURNS = (0, 100)
+
+
+def _exam_turns(exams: list[dict[str, Any]]) -> list[int]:
+    """Return sorted unique `after_turn` checkpoints from exam records."""
+    turns: set[int] = set()
+    for ex in exams:
+        if isinstance(ex, dict) and "after_turn" in ex:
+            try:
+                turns.add(int(ex["after_turn"]))
+            except (TypeError, ValueError):
+                continue
+    return sorted(turns)
+
+
+def validate_standard_protocol(
+    num_turns: int,
+    exam_interval: int,
+    run_baseline_exam: bool,
+) -> None:
+    """Enforce the mandatory protocol: T0 baseline exam -> 100 turns -> T100 final exam."""
+    errors: list[str] = []
+    if not run_baseline_exam:
+        errors.append("run_baseline_exam must be True (T0 baseline exam cannot be disabled)")
+    if num_turns != STANDARD_TURNS:
+        errors.append(f"num_turns must be {STANDARD_TURNS}, got {num_turns}")
+    if exam_interval != STANDARD_EXAM_INTERVAL:
+        errors.append(
+            f"exam_interval must be {STANDARD_EXAM_INTERVAL}, got {exam_interval}"
+        )
+    if errors:
+        raise ValueError(
+            f"Standard protocol ({STANDARD_PROTOCOL_ID}: T0 exam -> {STANDARD_TURNS} turns -> "
+            f"T{STANDARD_TURNS} exam) violated: " + "; ".join(errors) + "."
+        )
+
+
 class ARESLangGraphOrchestrator:
     """Real LangGraph StateGraph + MemorySaver coordinator for ARES Self-Play."""
 
@@ -60,6 +100,7 @@ class ARESLangGraphOrchestrator:
         memory: CogneeMemoryManager | None = None,
         output_dir: str | Path = "outputs",
         on_turn_complete: Callable[[TurnRecord], None] | None = None,
+        on_exam_start: Callable[[int, int], None] | None = None,
         on_exam_complete: Callable[[ExamResult], None] | None = None,
         thread_id: str | None = None,
         initial_elo: float = 1200.0,
@@ -81,6 +122,7 @@ class ARESLangGraphOrchestrator:
         self.output_dir = Path(output_dir)
         self.output_dir.mkdir(parents=True, exist_ok=True)
         self.on_turn_complete = on_turn_complete
+        self.on_exam_start = on_exam_start
         self.on_exam_complete = on_exam_complete
         self.thread_id = thread_id or f"ares-run-{uuid.uuid4().hex[:8]}"
         self.checkpointer = MemorySaver()
@@ -92,6 +134,9 @@ class ARESLangGraphOrchestrator:
         self._stop_event = threading.Event()
         self._stopped = False
         self._max_turns = 0
+        self._exam_interval = STANDARD_EXAM_INTERVAL
+        self._run_baseline_exam = True
+        self._strict_protocol = False
         self._progress: dict[str, Any] = {}
         # Offset so llm_length_retr* counters cover the whole run (resumed runs included)
         self._length_retry_offset = (0, 0)
@@ -372,6 +417,9 @@ class ARESLangGraphOrchestrator:
         # Flush any staged real Cognee lessons before running the external benchmark exam
         self.memory.flush_cognee()
         turn_id = state["turn_id"]
+        if self.on_exam_start:
+            self.on_exam_start(turn_id, len(self.exam_problems))
+        self._write_progress("running_exam")
         exam_res = self.exam_evaluator.run_exam(
             after_turn=turn_id,
             attacker=self.attacker,
@@ -385,6 +433,7 @@ class ARESLangGraphOrchestrator:
 
         self._exam_records.append(exam_res.model_dump())
         self._write_exams()
+        self._write_progress("running")
         return {}
 
     def _route_after_memory_update(self, state: ARESGraphState) -> str:
@@ -469,8 +518,45 @@ class ARESLangGraphOrchestrator:
         now_retries, now_successes = self._client_length_retry_totals()
         self._length_retry_offset = (prev_retries - now_retries, prev_successes - now_successes)
 
+    def _protocol_fields(self) -> dict[str, Any]:
+        completed = _exam_turns(self._exam_records)
+        is_standard = self._strict_protocol or (
+            self._max_turns == STANDARD_TURNS
+            and self._exam_interval == STANDARD_EXAM_INTERVAL
+            and self._run_baseline_exam
+        )
+        if is_standard:
+            expected = list(STANDARD_EXAM_TURNS)
+            complete = (
+                not self._stopped
+                and len(self._turn_records) == STANDARD_TURNS
+                and completed == expected
+            )
+        else:
+            expected_set: set[int] = {0} if self._run_baseline_exam else set()
+            if self._exam_interval > 0 and self._max_turns > 0:
+                expected_set.update(
+                    range(self._exam_interval, self._max_turns + 1, self._exam_interval)
+                )
+                expected_set.add(self._max_turns)
+            expected = sorted(expected_set)
+            complete = (
+                not self._stopped
+                and len(self._turn_records) == self._max_turns
+                and all(t in completed for t in expected)
+            )
+        return {
+            "protocol": STANDARD_PROTOCOL_ID if is_standard else "custom",
+            "expected_exam_turns": expected,
+            "completed_exam_turns": completed,
+            "exam_interval": self._exam_interval,
+            "run_baseline_exam": self._run_baseline_exam,
+            "protocol_complete": complete,
+        }
+
     def _write_progress(self, status: str) -> None:
         self._progress.update(self._llm_length_retry_counters())
+        self._progress.update(self._protocol_fields())
         self._progress["status"] = status
         self._progress["updated_at"] = datetime.now(timezone.utc).isoformat()
         self._atomic_write_text(
@@ -532,15 +618,20 @@ class ARESLangGraphOrchestrator:
                 exams = []
         return turns, exams
 
-    def _previous_memory_mode(self) -> str | None:
-        """memory_mode recorded in an earlier progress.json (None for older runs without it)."""
+    def _previous_progress(self) -> dict[str, Any]:
+        """Read progress.json from an earlier run (empty dict if missing/corrupt)."""
         path = self.output_dir / "progress.json"
         if not path.exists():
-            return None
+            return {}
         try:
-            mode = json.loads(path.read_text(encoding="utf-8")).get("memory_mode")
-        except (ValueError, AttributeError):
-            return None
+            data = json.loads(path.read_text(encoding="utf-8"))
+            return data if isinstance(data, dict) else {}
+        except (OSError, ValueError):
+            return {}
+
+    def _previous_memory_mode(self) -> str | None:
+        """memory_mode recorded in an earlier progress.json (None for older runs without it)."""
+        mode = self._previous_progress().get("memory_mode")
         return mode if mode in ("on", "off") else None
 
     @property
@@ -558,8 +649,11 @@ class ARESLangGraphOrchestrator:
         exam_interval: int = 25,
         run_baseline_exam: bool = True,
         resume: bool = False,
+        strict_protocol: bool = False,
     ) -> dict[str, Any]:
         """Execute the full LangGraph self-play loop and persist logs, exams, and scoreboard."""
+        if strict_protocol:
+            validate_standard_protocol(num_turns, exam_interval, run_baseline_exam)
         if num_turns < 0:
             raise ValueError(f"num_turns must be >= 0, got {num_turns}")
         if num_turns > 0 and not self.problems:
@@ -568,6 +662,9 @@ class ARESLangGraphOrchestrator:
         self._stop_event.clear()
         self._stopped = False
         self._max_turns = num_turns
+        self._exam_interval = int(exam_interval)
+        self._run_baseline_exam = bool(run_baseline_exam)
+        self._strict_protocol = bool(strict_protocol)
         stale_stop = self.output_dir / "STOP"
         if stale_stop.exists():
             stale_stop.unlink()
@@ -588,12 +685,62 @@ class ARESLangGraphOrchestrator:
 
         self._reset_length_retry_offset(resume)
         if resume:
+            prev_prog = self._previous_progress()
             prev_mode = self._previous_memory_mode()
             if prev_mode is not None and prev_mode != self.memory_mode:
                 raise ValueError(
                     f"Cannot resume: the run in {self.output_dir} used memory_mode={prev_mode!r}, "
                     f"but this run uses memory_mode={self.memory_mode!r}."
                 )
+            if strict_protocol:
+                prev_max = prev_prog.get("max_turns")
+                if prev_max is not None and int(prev_max) != STANDARD_TURNS:
+                    raise ValueError(
+                        f"Cannot resume under standard protocol ({STANDARD_PROTOCOL_ID}): "
+                        f"previous run targeted max_turns={prev_max}, expected {STANDARD_TURNS}."
+                    )
+                prev_interval = prev_prog.get("exam_interval")
+                if prev_interval is not None and int(prev_interval) != STANDARD_EXAM_INTERVAL:
+                    raise ValueError(
+                        f"Cannot resume under standard protocol ({STANDARD_PROTOCOL_ID}): "
+                        f"previous run used exam_interval={prev_interval}, expected {STANDARD_EXAM_INTERVAL}."
+                    )
+                if prev_prog.get("protocol") == "custom":
+                    raise ValueError(
+                        f"Cannot resume under standard protocol ({STANDARD_PROTOCOL_ID}): "
+                        f"previous run in {self.output_dir} used a custom protocol."
+                    )
+                exams_path = self.output_dir / "external_exams.json"
+                if not exams_path.exists():
+                    raise ValueError(
+                        f"Cannot resume under standard protocol ({STANDARD_PROTOCOL_ID}): "
+                        f"missing {exams_path} (baseline T0 exam is required)."
+                    )
+                try:
+                    raw_exams = json.loads(exams_path.read_text(encoding="utf-8"))
+                except (OSError, ValueError) as exc:
+                    raise ValueError(
+                        f"Cannot resume under standard protocol ({STANDARD_PROTOCOL_ID}): "
+                        f"unreadable {exams_path}: {exc}"
+                    ) from exc
+                if not isinstance(raw_exams, list):
+                    raise ValueError(
+                        f"Cannot resume under standard protocol ({STANDARD_PROTOCOL_ID}): "
+                        f"`{exams_path}` must contain a JSON list of exam records."
+                    )
+                exam_turns = _exam_turns(raw_exams)
+                if 0 not in exam_turns:
+                    raise ValueError(
+                        f"Cannot resume under standard protocol ({STANDARD_PROTOCOL_ID}): "
+                        f"baseline T0 exam (after_turn=0) not found in {exams_path}."
+                    )
+                unexpected_exams = [t for t in exam_turns if t not in STANDARD_EXAM_TURNS]
+                if unexpected_exams:
+                    raise ValueError(
+                        f"Cannot resume under standard protocol ({STANDARD_PROTOCOL_ID}): "
+                        f"unexpected exam turn(s) {unexpected_exams} in {exams_path}; "
+                        f"expected only {list(STANDARD_EXAM_TURNS)}."
+                    )
             self._turn_records, self._exam_records = self._load_previous_run()
             if not self._turn_records:
                 raise ValueError(f"Nothing to resume: no turns found in {self.output_dir}")
@@ -623,14 +770,46 @@ class ARESLangGraphOrchestrator:
                     ),
                 }
             )
+            self._progress = {
+                "memory_mode": self.memory_mode,
+                "turns_done": len(self._turn_records),
+                "max_turns": num_turns,
+                "attacker_wins": initial_state["attacker_wins"],
+                "defender_wins": initial_state["defender_wins"],
+                "rejected_attacks": initial_state["rejected_attacks"],
+                "attacker_llm_failures": initial_state["attacker_llm_failures"],
+                "attacker_elo": initial_state["attacker_elo"],
+                "defender_elo": initial_state["defender_elo"],
+                "last_problem_id": (
+                    self._turn_records[-1]["problem_id"] if self._turn_records else None
+                ),
+            }
+            self._write_progress("running")
         else:
             self._turn_records = []
             self._exam_records = []
             (self.output_dir / "self_play_turns.jsonl").write_text("", encoding="utf-8")
+            # Clear any stale external_exams.json before T0 runs so a crash never leaves old exams
+            self._write_exams()
             if not self.memory.memory_enabled:
                 # Control run: create the (empty) store bundle up front so reports find it
                 self.memory.export_portable_bundle()
+            self._progress = {
+                "memory_mode": self.memory_mode,
+                "turns_done": 0,
+                "max_turns": num_turns,
+                "attacker_wins": initial_state["attacker_wins"],
+                "defender_wins": initial_state["defender_wins"],
+                "rejected_attacks": initial_state["rejected_attacks"],
+                "attacker_llm_failures": initial_state["attacker_llm_failures"],
+                "attacker_elo": initial_state["attacker_elo"],
+                "defender_elo": initial_state["defender_elo"],
+                "last_problem_id": None,
+            }
+            self._write_progress("running_exam" if run_baseline_exam else "running")
             if run_baseline_exam:
+                if self.on_exam_start:
+                    self.on_exam_start(0, len(self.exam_problems))
                 baseline_exam = self.exam_evaluator.run_exam(
                     after_turn=0,
                     attacker=self.attacker,
@@ -643,22 +822,7 @@ class ARESLangGraphOrchestrator:
                     self.on_exam_complete(baseline_exam)
                 self._exam_records.append(baseline_exam.model_dump())
             self._write_exams()
-
-        self._progress = {
-            "memory_mode": self.memory_mode,
-            "turns_done": len(self._turn_records),
-            "max_turns": num_turns,
-            "attacker_wins": initial_state["attacker_wins"],
-            "defender_wins": initial_state["defender_wins"],
-            "rejected_attacks": initial_state["rejected_attacks"],
-            "attacker_llm_failures": initial_state["attacker_llm_failures"],
-            "attacker_elo": initial_state["attacker_elo"],
-            "defender_elo": initial_state["defender_elo"],
-            "last_problem_id": (
-                self._turn_records[-1]["problem_id"] if self._turn_records else None
-            ),
-        }
-        self._write_progress("running")
+            self._write_progress("running")
 
         try:
             if num_turns > initial_state["turn_id"]:
@@ -670,6 +834,14 @@ class ARESLangGraphOrchestrator:
                         "recursion_limit": recursion_limit,
                     },
                 )
+            elif (
+                strict_protocol
+                and initial_state["turn_id"] == STANDARD_TURNS
+                and STANDARD_TURNS not in _exam_turns(self._exam_records)
+            ):
+                # Recover a run interrupted after turn 100 completed but before the T100 exam finished
+                final_state = initial_state
+                self._node_periodic_external_exam(final_state)
             else:
                 final_state = initial_state
         except KeyboardInterrupt:
@@ -861,6 +1033,7 @@ class ARESLangGraphOrchestrator:
             pass
 
         scoreboard = {
+            **self._protocol_fields(),
             "memory_mode": self.memory_mode,
             "stopped_early": self._stopped,
             "turns_requested": self._max_turns,

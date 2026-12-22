@@ -19,9 +19,9 @@
    - **Skor tablosu:** `rejected_attacks`, `attacker_llm_failures` ve `defended_turns` ayrı raporlanır. Defender oranları yalnızca Defender'ın oynadığı turlar üzerinden hesaplanır (`*_on_defended_pct`; hiç tur oynanmadıysa `null`). Eski `defender_full_repair_rate_pct`, `defender_classification_accuracy_pct`, `defender_llm_rate_pct` anahtarları geriye dönük uyumluluk için `null` olarak durur ve kapı öncesi raporlarla karşılaştırılamaz.
 
 3. **Çift Arka Uçlu Hafıza Yönetimi (`CogneeMemoryManager` / `ARESMemoryManager`)**:
-   - `--memory-backend cognee`: Gerçek `cognee` Python SDK (`cognee.add`, `cognee.cognify`, `cognee.search`, `cognee.prune`) kullanır; kurulu/erişilebilir değilse sahtelemeden açık hata verir.
+   - `--memory-backend cognee` (varsayılan): Gerçek `cognee` Python SDK (`cognee.add`, `cognee.cognify`, `cognee.search`, `cognee.prune`) kullanır; kurulu/erişilebilir değilse sahtelemeden açık hata verir.
    - `--memory-backend local_graph`: Dürüst yerel SQLite + JSON + AST/Unified-Diff episodik graf deposu (sıfır dış API çağrısı).
-   - `--memory-backend auto` (varsayılan): Gerçek Cognee hazırsa onu kullanır, değilse `local_graph` moduna geçip aktif arka ucu açıkça raporlar.
+   - `--memory-backend auto`: Gerçek Cognee hazırsa onu kullanır, değilse `local_graph` moduna geçip aktif arka ucu açıkça raporlar.
    - On-demand `.json` / `.zip` Export, Import (`replace` / `merge`), rol bazlı export (`--export-role`) ve inceleme (`--inspect-memory`) destekler.
 
 4. **%100 Deterministik, Subprocess-İzole Hakem (`DeterministicReferee`)**:
@@ -75,11 +75,13 @@ uv sync --extra cognee
 
 ## Komut Satırı (CLI) Kullanım Rehberi
 
-### 1. Ana Deney Akışı: Turn 0 (Pre) -> Self-Play -> Turn N (Post) + Bug Veriseti Üretimi
+> **Zorunlu Standart Protokol (`exam_t0_100_turns_exam_t100`):** CLI üzerinden başlatılan her deney koşusu yalnızca **`Turn 0 sınavı -> 100 tur -> Turn 100 sınavı`** sırasıyla çalışır (`--turns 100 --exam-interval 100`, `run_baseline_exam: true`). Farklı `--turns`/`--exam-interval` değerleri, `run_baseline_exam: false` içeren `--config`, yeni koşuda dolu hafıza deposu (`--fresh-memory` olmadan) ve `after_turn=0` T0 sınavı eksik/uyuşmayan `--resume` denemeleri reddedilir. Her koşu `outputs/run_manifest.json` protokol kaydını üretir.
+
+### 1. Ana Deney Akışı: Turn 0 (Pre) -> 100 Tur Self-Play -> Turn 100 (Post) + Bug Veriseti Üretimi
 ```powershell
-# Standart bilimsel deney: İki taraf sadece test tanımlarını görür (--hide-test-results varsayılan AÇIK),
-# Turn 0 ve Turn 15'te external_exam_benchmark.json koşulur, doğrulanmış bug'lar generated_datasets/ altına yazılır:
-.\.venv\Scripts\python.exe run_ares.py --fresh-memory --turns 15 --exam-interval 15 --llm-mode ollama --attacker-model qwen2.5-coder:7b --defender-model qwen2.5-coder:7b
+# Standart zorunlu deney: İki taraf sadece test tanımlarını görür (--hide-test-results varsayılan AÇIK),
+# Turn 0 ve Turn 100'de sınav koşulur (--turns 100 --exam-interval 100 varsayılandır), doğrulanmış bug'lar generated_datasets/ altına yazılır:
+.\.venv\Scripts\python.exe run_ares.py --fresh-memory --turns 100 --exam-interval 100 --llm-mode ollama --attacker-model qwen2.5-coder:7b --defender-model qwen2.5-coder:7b
 
 # Üretilen Önce/Sonra gelişim raporunu ve üretilen bug verisetini doğrula:
 Get-Content .\outputs\pre_post_comparison.md

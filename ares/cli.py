@@ -7,11 +7,15 @@ and on-demand Cognee Portable Memory export/import/merge/inspection (`.json` and
 from __future__ import annotations
 
 import argparse
+from datetime import datetime, timezone
+import hashlib
 import json
 import logging
 from pathlib import Path
+import random
 import shutil
 import signal
+import subprocess
 import sys
 import threading
 from typing import Any
@@ -29,12 +33,24 @@ from ares.datasets.bug_collector import GeneratedBugDatasetStore
 from ares.datasets.loader import load_problems
 from ares.memory.cognee_memory import CogneeMemoryManager
 from ares.models import ExamResult, TurnRecord
-from ares.orchestrator.langgraph_engine import ARESLangGraphOrchestrator
+from ares.orchestrator.langgraph_engine import (
+    ARESLangGraphOrchestrator,
+    STANDARD_EXAM_INTERVAL,
+    STANDARD_EXAM_TURNS,
+    STANDARD_PROTOCOL_ID,
+    STANDARD_TURNS,
+    _exam_turns,
+    validate_standard_protocol,
+)
 from ares.referee.deterministic_referee import DeterministicReferee
 
 
 console = Console()
 DEFAULT_CONFIG_PATH = Path(__file__).resolve().parent.parent / "configs" / "game_config.yaml"
+
+# Mandatory experiment protocol lock: T0 baseline exam -> 100 turns -> T100 final exam.
+# Deliberately not exposed as a CLI flag or env var so runs cannot skip or reorder exams.
+ENFORCE_STANDARD_PROTOCOL = True
 
 
 def load_game_config(config_path: str | Path | None = None) -> dict[str, Any]:
@@ -112,14 +128,14 @@ def build_parser(cfg: dict[str, Any] | None = None) -> argparse.ArgumentParser:
     parser.add_argument(
         "--turns",
         type=int,
-        default=int(sp_cfg.get("default_turns", 25)),
-        help="Number of adversarial self-play turns to execute (default from game_config.yaml)",
+        default=int(sp_cfg.get("default_turns", STANDARD_TURNS)),
+        help=f"Number of adversarial self-play turns (mandatory standard protocol: {STANDARD_TURNS})",
     )
     parser.add_argument(
         "--exam-interval",
         type=int,
-        default=int(sp_cfg.get("exam_interval", 25)),
-        help="Run external benchmark exam ('Dışarıdan Sınav') every N turns",
+        default=int(sp_cfg.get("exam_interval", STANDARD_EXAM_INTERVAL)),
+        help=f"External benchmark exam interval in turns (mandatory standard protocol: {STANDARD_EXAM_INTERVAL}; T0 and T{STANDARD_TURNS})",
     )
 
     # Plug-and-Play Dataset Controls
@@ -127,13 +143,31 @@ def build_parser(cfg: dict[str, Any] | None = None) -> argparse.ArgumentParser:
         "--dataset",
         type=str,
         default=None,
-        help="Custom dataset path (.json, .jsonl, .yaml, .csv) or suite alias (quixbugs, agent_green, cleanvul, all_new)",
+        help="Custom dataset path (.json, .jsonl, .yaml, .csv) or suite alias (humanevalpack, quixbugs, agent_green, cleanvul, all_new, exam_pool_65)",
     )
     parser.add_argument(
         "--exam-dataset",
         type=str,
         default=None,
-        help="Custom external exam dataset path or suite alias (quixbugs, agent_green, cleanvul, all_new)",
+        help="Custom external exam dataset path or suite alias (exam_pool_65, humanevalpack, quixbugs, agent_green, cleanvul, all_new)",
+    )
+    parser.add_argument(
+        "--arena-sample-size",
+        type=int,
+        default=int(ds_cfg.get("arena_sample_size", 0)),
+        help="Number of unique problems to deterministically sample from the arena dataset (0 = use all; default from config: 100)",
+    )
+    parser.add_argument(
+        "--exam-sample-size",
+        type=int,
+        default=int(ds_cfg.get("exam_sample_size", 0)),
+        help="Number of unique problems to deterministically sample from the exam dataset (0 = use all; default from config: 50)",
+    )
+    parser.add_argument(
+        "--sample-seed",
+        type=int,
+        default=int(ds_cfg.get("sample_seed", 42)),
+        help="Deterministic seed for sampling arena and exam subsets (shared by T0, T100, and --resume)",
     )
     parser.add_argument(
         "--validate-dataset",
@@ -320,8 +354,8 @@ def build_parser(cfg: dict[str, Any] | None = None) -> argparse.ArgumentParser:
     parser.add_argument(
         "--memory-backend",
         choices=["auto", "cognee", "local_graph"],
-        default=str(mem_cfg.get("backend", "auto")),
-        help="Memory engine: 'cognee' (strict real Cognee SDK), 'local_graph' (honest local SQLite+AST/Diff), or 'auto'",
+        default=str(mem_cfg.get("backend", "cognee")),
+        help="Memory engine: 'cognee' (default; strict real Cognee SDK), 'local_graph' (honest local SQLite+AST/Diff), or 'auto'",
     )
     parser.add_argument(
         "--embedding-provider",
@@ -452,6 +486,12 @@ _KNOWN_SUITE_ALIASES: set[str] = {
     "all_new",
     "all-new",
     "external_all",
+    "humanevalpack",
+    "humaneval",
+    "humanevalfix",
+    "exam_pool_65",
+    "exam-pool-65",
+    "exam65",
 }
 
 
@@ -544,6 +584,147 @@ def _resolve_dataset_arg(cli_val: str | None, yaml_val: Any) -> str | None:
     return raw
 
 
+def _sample_problems(
+    items: list[Any], sample_size: int, seed: int, scope: str
+) -> list[Any]:
+    """Deterministically sample `sample_size` unique problems without replacement."""
+    if sample_size < 0:
+        raise ValueError(f"{scope} sample size must be >= 0, got {sample_size}.")
+    if sample_size == 0 or sample_size >= len(items):
+        return list(items)
+    rng = random.Random(f"{seed}:{scope}")
+    return rng.sample(items, sample_size)
+
+
+def _problems_sha256(problems: list[Any]) -> str:
+    """Compute a deterministic SHA-256 hash over problem order, code, and unit tests."""
+    payload = [
+        {
+            "problem_id": p.problem_id,
+            "function_name": p.function_name,
+            "clean_code": p.clean_code,
+            "test_cases": [tc.model_dump() for tc in p.test_cases],
+        }
+        for p in problems
+    ]
+    encoded = json.dumps(payload, sort_keys=True, ensure_ascii=False).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def _git_commit_sha() -> str | None:
+    """Return current HEAD commit hash, or None if git is unavailable."""
+    try:
+        res = subprocess.run(
+            ["git", "rev-parse", "HEAD"],
+            cwd=_REPO_ROOT,
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+        return res.stdout.strip() or None if res.returncode == 0 else None
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def _validate_resume_artifacts(output_dir: Path) -> tuple[bool, str]:
+    """Verify an interrupted run satisfies the mandatory protocol before resuming."""
+    exams_path = output_dir / "external_exams.json"
+    if not exams_path.exists():
+        return (
+            False,
+            f"missing `{exams_path}` (standard protocol requires baseline T0 exam before resuming).",
+        )
+    try:
+        raw_exams = json.loads(exams_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        return False, f"unreadable `{exams_path}`: {exc}"
+    if not isinstance(raw_exams, list):
+        return False, f"`{exams_path}` must contain a JSON list of exam records."
+    exam_turns = _exam_turns(raw_exams)
+    if 0 not in exam_turns:
+        return (
+            False,
+            f"baseline T0 exam (after_turn=0) not found in `{exams_path}`.",
+        )
+    unexpected_exams = [t for t in exam_turns if t not in STANDARD_EXAM_TURNS]
+    if unexpected_exams:
+        return (
+            False,
+            f"`{exams_path}` contains non-standard exam turn(s) {unexpected_exams}; "
+            f"expected only {list(STANDARD_EXAM_TURNS)}.",
+        )
+
+    progress_path = output_dir / "progress.json"
+    if progress_path.exists():
+        try:
+            prev_prog = json.loads(progress_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            prev_prog = {}
+        if isinstance(prev_prog, dict):
+            if prev_prog.get("protocol") == "custom":
+                return False, f"`{progress_path}` belongs to a custom protocol run."
+            prev_max = prev_prog.get("max_turns")
+            if prev_max is not None and int(prev_max) != STANDARD_TURNS:
+                return (
+                    False,
+                    f"`{progress_path}` targeted max_turns={prev_max}, expected {STANDARD_TURNS}.",
+                )
+            prev_interval = prev_prog.get("exam_interval")
+            if prev_interval is not None and int(prev_interval) != STANDARD_EXAM_INTERVAL:
+                return (
+                    False,
+                    f"`{progress_path}` used exam_interval={prev_interval}, expected {STANDARD_EXAM_INTERVAL}.",
+                )
+    return True, ""
+
+
+_MANIFEST_LOCK_KEYS = (
+    "protocol",
+    "turns_requested",
+    "exam_interval",
+    "run_baseline_exam",
+    "memory_mode",
+    "memory_backend",
+    "attacker_model",
+    "defender_model",
+    "num_ctx",
+    "strict_llm",
+    "hide_test_results",
+    "blind_attacker",
+    "blind_defender",
+    "arena_sample_size",
+    "exam_sample_size",
+    "sample_seed",
+    "dataset_sha256",
+    "exam_dataset_sha256",
+)
+
+
+def _validate_manifest_match(
+    prev_manifest: dict[str, Any], current_manifest: dict[str, Any]
+) -> list[str]:
+    """Return human-readable mismatches between an existing run manifest and this invocation."""
+    mismatches: list[str] = []
+    for key in _MANIFEST_LOCK_KEYS:
+        if key in prev_manifest and prev_manifest[key] != current_manifest.get(key):
+            mismatches.append(
+                f"{key}: previous={prev_manifest[key]!r} vs current={current_manifest.get(key)!r}"
+            )
+    return mismatches
+
+
+def _read_completed_exam_turns(output_dir: Path) -> list[int]:
+    exams_path = output_dir / "external_exams.json"
+    if not exams_path.exists():
+        return []
+    try:
+        raw_exams = json.loads(exams_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    return _exam_turns(raw_exams) if isinstance(raw_exams, list) else []
+
+
 def _resolve_strict_llm_mode(
     args: argparse.Namespace,
     raw_argv: list[str],
@@ -596,13 +777,23 @@ def main(argv: list[str] | None = None) -> int:
     if args.memory_report:
         return _handle_memory_report(args.memory_report, args.memory_report_out, args.num_ctx)
 
-    if args.resume and args.fresh_memory:
+    is_standalone_memory_op = bool(args.import_only or args.export_only)
+    run_baseline_exam = bool(sp_cfg.get("run_baseline_exam", True))
+
+    if not is_standalone_memory_op and ENFORCE_STANDARD_PROTOCOL:
+        try:
+            validate_standard_protocol(args.turns, args.exam_interval, run_baseline_exam)
+        except ValueError as exc:
+            console.print(f"[bold red]Protocol violation:[/bold red] {exc}")
+            return 2
+
+    if not is_standalone_memory_op and args.resume and args.fresh_memory:
         console.print(
             "[bold red]--resume cannot be combined with --fresh-memory[/bold red] "
             "(resuming needs the existing memory store)."
         )
         return 2
-    if args.resume:
+    if not is_standalone_memory_op and args.resume:
         prev_turns = Path(args.output_dir) / "self_play_turns.jsonl"
         if not prev_turns.exists() or prev_turns.stat().st_size == 0:
             console.print(
@@ -621,6 +812,13 @@ def main(argv: list[str] | None = None) -> int:
                 f"--memory-mode {prev_mode}, but this call uses --memory-mode {args.memory_mode}."
             )
             return 2
+        if ENFORCE_STANDARD_PROTOCOL:
+            ok_resume, resume_err = _validate_resume_artifacts(Path(args.output_dir))
+            if not ok_resume:
+                console.print(
+                    f"[bold red]Cannot resume under standard protocol ({STANDARD_PROTOCOL_ID}):[/bold red] {resume_err}"
+                )
+                return 2
 
     memory_dir = Path(args.memory_dir)
     if args.fresh_memory and memory_dir.exists():
@@ -651,10 +849,19 @@ def main(argv: list[str] | None = None) -> int:
         if mem_cfg.get("portable_bundle_file")
         else "cognee_portable_graph.json"
     )
+    explicit_memory_backend = any(
+        tok == "--memory-backend" or tok.startswith("--memory-backend=")
+        for tok in effective_argv
+    )
+    resolved_memory_backend = (
+        "auto"
+        if is_standalone_memory_op and not explicit_memory_backend
+        else args.memory_backend
+    )
     memory = CogneeMemoryManager(
         store_dir=memory_dir,
         bundle_filename=bundle_filename,
-        backend=args.memory_backend,
+        backend=resolved_memory_backend,
         in_context_window=int(sp_cfg.get("in_context_history_window", 6)),
         llm_provider=defender_provider,
         llm_model=args.defender_model,
@@ -722,7 +929,17 @@ def main(argv: list[str] | None = None) -> int:
             console.print(
                 f"[bold cyan]Imported portable ARES memory bundle ({args.import_mode}):[/bold cyan] {summary_loaded}"
             )
-        elif not args.fresh_memory and memory.loaded_preexisting_episodes > 0:
+        elif not args.fresh_memory and not args.resume and (
+            memory.loaded_preexisting_episodes > 0 or bool(memory.nodes)
+        ):
+            if ENFORCE_STANDARD_PROTOCOL:
+                console.print(
+                    f"[bold red]Standard protocol requires a cold start at T0:[/bold red] "
+                    f"`{memory.bundle_path}` already holds {len(memory.episodes)} episode(s) and "
+                    f"{len(memory.nodes)} node(s). Pass `--fresh-memory` or use a new `--memory-dir` "
+                    f"(or `--resume` to continue an existing T0 run)."
+                )
+                return 2
             console.print(
                 f"[bold yellow]WARNING:[/bold yellow] Loaded {memory.loaded_preexisting_episodes} pre-existing "
                 f"episode(s) from `{memory.bundle_path}` (schema={memory.migrated_legacy_schema or 'current'}). "
@@ -796,15 +1013,26 @@ def main(argv: list[str] | None = None) -> int:
                 f"Pass a disjoint `--exam-dataset` for strict unseen generalization measurement."
             )
 
+        arena_pool_size = len(problems)
+        exam_pool_size = len(exam_problems)
+        problems = _sample_problems(problems, int(args.arena_sample_size), int(args.sample_seed), "arena")
+        exam_problems = _sample_problems(exam_problems, int(args.exam_sample_size), int(args.sample_seed), "exam")
+
         backend_badge = (
             "[bold green]REAL COGNEE SDK (add/cognify/search)[/bold green]"
             if memory.active_backend == "cognee"
             else "[bold yellow]LOCAL EPISODIC GRAPH (SQLite + AST/Diff)[/bold yellow]"
         )
 
+        protocol_line = (
+            f"Protocol: [bold cyan]MANDATORY ({STANDARD_PROTOCOL_ID}: T0 Exam -> {STANDARD_TURNS} Turns -> T{STANDARD_TURNS} Exam)[/bold cyan]\n"
+            if ENFORCE_STANDARD_PROTOCOL
+            else f"Protocol: [bold yellow]CUSTOM (test/dev override)[/bold yellow]\n"
+        )
         console.print(
             Panel.fit(
                 f"[bold gold1]ARES: Plug-and-Play Adversarial Self-Play for Software Analysis[/bold gold1]\n"
+                f"{protocol_line}"
                 f"Orchestrator: [bold green]Real LangGraph StateGraph + MemorySaver[/bold green] | "
                 f"Memory Backend: {backend_badge}\n"
                 f"Memory Status: [dim]{memory.backend_status_reason}[/dim]\n"
@@ -815,8 +1043,8 @@ def main(argv: list[str] | None = None) -> int:
                 f"Blind Mode: Attacker=[bold]{'ON' if args.blind_attacker else 'OFF'}[/bold], "
                 f"Defender=[bold]{'ON' if args.blind_defender else 'OFF'}[/bold] | "
                 f"Test Results Hidden: [bold]{'ON' if args.hide_test_results else 'OFF'}[/bold]\n"
-                f"Arena Dataset: [bold]{len(problems)} problems[/bold] (`{args.dataset or ds_cfg.get('self_play_dataset_path') or 'default MLCQ'}`) | "
-                f"External Exam Suite: [bold]{len(exam_problems)} problems[/bold] (`{args.exam_dataset or ds_cfg.get('external_exam_dataset_path') or 'default Exam'}`)",
+                f"Arena Dataset: [bold]{len(problems)}/{arena_pool_size} problems[/bold] (seed={args.sample_seed}, `{args.dataset or ds_cfg.get('self_play_dataset_path') or 'default MLCQ'}`) | "
+                f"External Exam Suite: [bold]{len(exam_problems)}/{exam_pool_size} problems[/bold] (seed={args.sample_seed}, `{args.exam_dataset or ds_cfg.get('external_exam_dataset_path') or 'default Exam'}`)",
                 border_style="gold1",
             )
         )
@@ -872,13 +1100,88 @@ def main(argv: list[str] | None = None) -> int:
                 f"{rec.attacker_elo_after:.0f} / {rec.defender_elo_after:.0f}",
             )
 
+        def handle_exam_start(after_turn: int, num_problems: int) -> None:
+            label = "Baseline Exam (T000)" if after_turn == 0 else f"External Exam (T{after_turn:03d})"
+            console.print(
+                f"[bold magenta]Starting {label}[/bold magenta] on {num_problems} problem(s)..."
+            )
+
         def handle_exam(ex: ExamResult) -> None:
             exam_records.append(ex)
+            label = "Baseline Exam (T000)" if ex.after_turn == 0 else f"External Exam (T{ex.after_turn:03d})"
+            console.print(
+                f"[bold magenta]Finished {label}[/bold magenta] | "
+                f"repair={ex.defender_full_repair_rate:.1f}% "
+                f"detect={ex.defender_bug_detection_rate:.1f}% "
+                f"class={ex.defender_classification_accuracy:.1f}% "
+                f"att_valid={ex.attacker_valid_subtle_rate:.1f}%"
+            )
 
         bug_collector = (
             GeneratedBugDatasetStore(output_dir=args.generated_dataset_dir)
             if args.save_generated_bugs
             else None
+        )
+
+        output_dir = Path(args.output_dir)
+        manifest_path = output_dir / "run_manifest.json"
+        now_iso = datetime.now(timezone.utc).isoformat()
+        manifest: dict[str, Any] = {
+            "protocol": STANDARD_PROTOCOL_ID if ENFORCE_STANDARD_PROTOCOL else "custom",
+            "expected_exam_turns": list(STANDARD_EXAM_TURNS) if ENFORCE_STANDARD_PROTOCOL else [],
+            "completed_exam_turns": _read_completed_exam_turns(output_dir) if args.resume else [],
+            "turns_requested": int(args.turns),
+            "turns_done": 0,
+            "exam_interval": int(args.exam_interval),
+            "run_baseline_exam": run_baseline_exam,
+            "protocol_complete": False,
+            "status": "running",
+            "git_commit": _git_commit_sha(),
+            "dataset": str(resolved_dataset or ds_cfg.get("self_play_dataset_path") or "default"),
+            "arena_pool_size": arena_pool_size,
+            "arena_sample_size": int(args.arena_sample_size),
+            "dataset_sha256": _problems_sha256(problems),
+            "exam_dataset": str(resolved_exam_dataset or ds_cfg.get("external_exam_dataset_path") or "default"),
+            "exam_pool_size": exam_pool_size,
+            "exam_sample_size": int(args.exam_sample_size),
+            "sample_seed": int(args.sample_seed),
+            "exam_dataset_sha256": _problems_sha256(exam_problems),
+            "attacker_model": args.attacker_model,
+            "defender_model": args.defender_model,
+            "memory_backend": memory.active_backend,
+            "memory_mode": args.memory_mode,
+            "num_ctx": int(args.num_ctx),
+            "llm_timeout": float(args.llm_timeout),
+            "strict_llm": bool(args.strict_llm),
+            "hide_test_results": bool(args.hide_test_results),
+            "blind_attacker": bool(args.blind_attacker),
+            "blind_defender": bool(args.blind_defender),
+            "created_at": now_iso,
+            "updated_at": now_iso,
+        }
+        if args.resume and manifest_path.exists():
+            try:
+                prev_manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            except (OSError, ValueError) as exc:
+                if ENFORCE_STANDARD_PROTOCOL:
+                    console.print(
+                        f"[bold red]Cannot resume:[/bold red] unreadable `{manifest_path}`: {exc}"
+                    )
+                    return 2
+                prev_manifest = {}
+            if isinstance(prev_manifest, dict):
+                if ENFORCE_STANDARD_PROTOCOL:
+                    mismatches = _validate_manifest_match(prev_manifest, manifest)
+                    if mismatches:
+                        console.print(
+                            f"[bold red]Cannot resume:[/bold red] `{manifest_path}` does not match current run settings:\n  - "
+                            + "\n  - ".join(mismatches)
+                        )
+                        return 2
+                if prev_manifest.get("created_at"):
+                    manifest["created_at"] = prev_manifest["created_at"]
+        ARESLangGraphOrchestrator._atomic_write_text(
+            manifest_path, json.dumps(manifest, indent=2, ensure_ascii=False) + "\n"
         )
 
         orchestrator = ARESLangGraphOrchestrator(
@@ -890,6 +1193,7 @@ def main(argv: list[str] | None = None) -> int:
             memory=memory,
             output_dir=args.output_dir,
             on_turn_complete=handle_turn,
+            on_exam_start=handle_exam_start,
             on_exam_complete=handle_exam,
             initial_elo=float(sp_cfg.get("elo_initial_rating", 1200.0)),
             bug_collector=bug_collector,
@@ -915,10 +1219,22 @@ def main(argv: list[str] | None = None) -> int:
             scoreboard = orchestrator.run_self_play(
                 num_turns=args.turns,
                 exam_interval=args.exam_interval,
-                run_baseline_exam=bool(sp_cfg.get("run_baseline_exam", True)),
+                run_baseline_exam=run_baseline_exam,
                 resume=args.resume,
+                strict_protocol=ENFORCE_STANDARD_PROTOCOL,
             )
         except KeyboardInterrupt:
+            manifest.update(
+                {
+                    "status": "stopped",
+                    "protocol_complete": False,
+                    "completed_exam_turns": _read_completed_exam_turns(output_dir),
+                    "updated_at": datetime.now(timezone.utc).isoformat(),
+                }
+            )
+            ARESLangGraphOrchestrator._atomic_write_text(
+                manifest_path, json.dumps(manifest, indent=2, ensure_ascii=False) + "\n"
+            )
             console.print(
                 "[bold red]Aborted.[/bold red] Everything up to the last completed turn is saved; "
                 "progress.json status = stopped. Continue with --resume."
@@ -927,6 +1243,20 @@ def main(argv: list[str] | None = None) -> int:
         finally:
             for sig, handler in old_handlers.items():
                 signal.signal(sig, handler)
+
+        manifest.update(
+            {
+                "status": "stopped" if scoreboard.get("stopped_early") else "finished",
+                "turns_done": int(scoreboard.get("total_turns", 0)),
+                "expected_exam_turns": scoreboard.get("expected_exam_turns", []),
+                "completed_exam_turns": scoreboard.get("completed_exam_turns", []),
+                "protocol_complete": bool(scoreboard.get("protocol_complete", False)),
+                "updated_at": datetime.now(timezone.utc).isoformat(),
+            }
+        )
+        ARESLangGraphOrchestrator._atomic_write_text(
+            manifest_path, json.dumps(manifest, indent=2, ensure_ascii=False) + "\n"
+        )
 
         if args.append_to_exam_benchmark:
             if bug_collector is None:
@@ -1067,10 +1397,18 @@ def main(argv: list[str] | None = None) -> int:
             if scoreboard.get("stopped_early")
             else ""
         )
+        protocol_summary = (
+            f"• Protocol: `{scoreboard.get('protocol', 'custom')}` | "
+            f"Exams Completed: `{scoreboard.get('completed_exam_turns', [])}` | "
+            f"Complete: [{'bold green' if scoreboard.get('protocol_complete') else 'bold red'}]"
+            f"{'YES' if scoreboard.get('protocol_complete') else 'NO'}[/"
+            f"{'bold green' if scoreboard.get('protocol_complete') else 'bold red'}]\n"
+        )
         console.print(
             Panel.fit(
                 f"[bold green]Self-Play & External Exam Summary[/bold green]\n"
                 f"{stop_line}"
+                f"{protocol_summary}"
                 f"• Winner Scoreboard: Attacker Wins = [bold red]{scoreboard['attacker_wins']}[/bold red] | "
                 f"Defender Wins = [bold green]{scoreboard['defender_wins']}[/bold green] | "
                 f"Draws = {scoreboard['draws']} | "

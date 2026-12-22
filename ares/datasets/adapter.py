@@ -220,6 +220,11 @@ class PlugAndPlayDatasetAdapter:
             return load_cleanvul_suite()
         if raw_str in ("all_new", "all-new", "external_all"):
             return load_all_external_suites()
+        datasets_dir = Path(__file__).resolve().parent
+        if raw_str in ("humanevalpack", "humaneval", "humanevalfix"):
+            return cls.load_any_dataset(datasets_dir / "humanevalpack_arena_pool.json")
+        if raw_str in ("exam_pool_65", "exam-pool-65", "exam65"):
+            return cls.load_any_dataset(datasets_dir / "exam_pool_65.json")
 
         file_path = Path(path)
         if not file_path.exists():

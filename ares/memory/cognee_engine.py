@@ -391,10 +391,10 @@ class RealCogneeEngine:
 
             raw_results = self._run_async(_do_search())
             formatted: list[str] = []
-            for item in (raw_results or [])[:top_k]:
-                text = self._extract_result_text(item)
-                if text:
-                    formatted.append(f"[Real Cognee {self.search_type}] {text}")
+            for text in self._iter_result_texts(raw_results):
+                formatted.append(f"[Real Cognee {self.search_type}] {text}")
+                if len(formatted) >= top_k:
+                    break
             self.last_error = None
             return formatted
         except Exception as exc:
@@ -402,6 +402,28 @@ class RealCogneeEngine:
             self.errors.append(self.last_error)
             logger.warning("%s", self.last_error)
             return []
+
+    @classmethod
+    def _iter_result_texts(cls, raw_results: Any) -> list[str]:
+        """Flatten Cognee 1.x dataset wrapper dicts (`search_result` lists) into clean text entries."""
+        texts: list[str] = []
+        if raw_results is None:
+            return texts
+        items = raw_results if isinstance(raw_results, (list, tuple)) else [raw_results]
+        for item in items:
+            if item is None:
+                continue
+            if isinstance(item, dict) and "search_result" in item:
+                nested = item["search_result"]
+                texts.extend(cls._iter_result_texts(nested))
+                continue
+            if isinstance(item, (list, tuple)):
+                texts.extend(cls._iter_result_texts(item))
+                continue
+            text = cls._extract_result_text(item)
+            if text:
+                texts.append(text)
+        return texts
 
     @staticmethod
     def _extract_result_text(item: Any) -> str:
@@ -411,6 +433,9 @@ class RealCogneeEngine:
         if isinstance(item, str):
             return item.strip()
         if isinstance(item, dict):
+            if "search_result" in item:
+                nested_texts = RealCogneeEngine._iter_result_texts(item["search_result"])
+                return "\n".join(nested_texts).strip()
             for key in ("text", "chunk_text", "summary", "answer", "content", "payload"):
                 val = item.get(key)
                 if isinstance(val, str) and val.strip():

@@ -380,6 +380,32 @@ def test_real_cognee_backend_is_honest_and_never_faked(tmp_path: Path) -> None:
         )
 
 
+def test_real_cognee_unwraps_v1_dataset_search_results() -> None:
+    """Verify Cognee 1.x dataset wrapper dicts (`search_result` lists) flatten cleanly."""
+    from uuid import uuid4
+    from ares.memory.cognee_engine import RealCogneeEngine
+
+    raw = [
+        {
+            "dataset_id": uuid4(),
+            "dataset_name": "ares_defender_memory",
+            "dataset_tenant_id": None,
+            "search_result": [
+                {"id": "1", "score": 0.2, "text": "Lesson A: change <= to <"},
+                {"id": "2", "score": 0.4, "text": "Lesson B: handle empty input"},
+            ],
+        }
+    ]
+    assert RealCogneeEngine._iter_result_texts(raw) == [
+        "Lesson A: change <= to <",
+        "Lesson B: handle empty input",
+    ]
+    assert RealCogneeEngine._extract_result_text(raw[0]) == (
+        "Lesson A: change <= to <\nLesson B: handle empty input"
+    )
+    assert RealCogneeEngine._iter_result_texts(["plain chunk"]) == ["plain chunk"]
+
+
 def test_reflexion_produces_diffs_and_never_leaks_clean_code_on_failure(tmp_path: Path) -> None:
     """Verify failed Defender repairs NEVER leak ground-truth clean_code into verified_repairs."""
     from ares.memory.reflexion import build_turn_reflexion, extract_ast_features
@@ -561,11 +587,16 @@ def test_game_config_yaml_loads_into_cli_parser() -> None:
     from ares.cli import build_parser, load_game_config
 
     cfg = load_game_config()
-    assert cfg.get("self_play", {}).get("default_turns") == 25
+    assert cfg.get("self_play", {}).get("default_turns") == 100
+    assert cfg.get("self_play", {}).get("exam_interval") == 100
+    assert cfg.get("self_play", {}).get("run_baseline_exam") is True
     assert cfg.get("self_play", {}).get("strict_llm") is True
+    assert cfg.get("memory", {}).get("backend") == "cognee"
     parser = build_parser(cfg)
     args = parser.parse_args([])
-    assert args.turns == 25
+    assert args.turns == 100
+    assert args.exam_interval == 100
+    assert args.memory_backend == "cognee"
     assert args.embedding_model == "nomic-embed-text"
     assert args.cognify_interval == 1
     assert args.num_ctx == 8192
@@ -1726,6 +1757,7 @@ def test_phase4_generated_bug_dataset_collector_filtering_dedup_and_benchmark_ex
 
 def test_phase5_end_to_end_pipeline_pre_post_and_generated_dataset(
     tmp_path: Path,
+    monkeypatch,
 ) -> None:
     """Phase 5: Full E2E verification of Turn 0 -> Self-Play -> Bug Dataset -> Turn N Pre/Post delta & CLI."""
     import hashlib
@@ -2000,9 +2032,13 @@ def test_phase5_end_to_end_pipeline_pre_post_and_generated_dataset(
     assert val_after_plug["all_clean_code_valid"] is True
 
     # Verify CLI end-to-end with post-run `--append-to-exam-benchmark` on an isolated copy of external_exam_benchmark.json
+    monkeypatch.setattr("ares.cli.ENFORCE_STANDARD_PROTOCOL", False)
     exam_copy = tmp_path / "cli_exam_copy.json"
     shutil.copy2(canonical_exam_path, exam_copy)
     cli_gen_dir = tmp_path / "cli_gen"
+    canonical_arena_path = (
+        Path(__file__).resolve().parents[1] / "ares" / "datasets" / "mlcq_technical_debt_suite.json"
+    )
     rc_run = cli_main(
         [
             "--fresh-memory",
@@ -2012,6 +2048,10 @@ def test_phase5_end_to_end_pipeline_pre_post_and_generated_dataset(
             "2",
             "--llm-mode",
             "adaptive_local",
+            "--memory-backend",
+            "local_graph",
+            "--dataset",
+            str(canonical_arena_path),
             "--exam-dataset",
             str(exam_copy),
             "--memory-dir",

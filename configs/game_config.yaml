@@ -2,8 +2,8 @@ project_name: "ARES: Adversarial Self-Play for Software Analysis"
 version: "0.1.0"
 
 self_play:
-  default_turns: 25
-  exam_interval: 25          # Run external benchmark exam every N turns (and at baseline turn 0)
+  default_turns: 100
+  exam_interval: 100         # Mandatory protocol: T0 baseline exam -> 100 turns -> T100 final exam
   run_baseline_exam: true
   in_context_history_window: 6
   elo_initial_rating: 1200.0
@@ -35,10 +35,10 @@ referee:
     defender_clean_passthrough: 0.5          # Correctly preserved clean code when attacker failed to break tests
 
 memory:
-  # Supported backends: "auto" (use real Cognee if installed & reachable, else local_graph),
-  # "cognee" (strict real Cognee SDK: add/cognify/search; raises if unavailable),
+  # Supported backends: "cognee" (default; strict real Cognee SDK: add/cognify/search; raises if unavailable),
+  # "auto" (use real Cognee if installed & reachable, else local_graph),
   # "local_graph" (honest local SQLite + AST/Diff episodic graph store).
-  backend: "auto"
+  backend: "cognee"
   portable_store_dir: "memory_store"
   portable_bundle_file: "memory_store/cognee_portable_graph.json"
   top_k_memories: 4
@@ -68,9 +68,12 @@ llm:
     temperature: 0.2
 
 datasets:
-  self_play_dataset_path: "ares/datasets/mlcq_technical_debt_suite.json"
-  # 50 problems: the original 6 plus 44 that never overlap the arena (scripts/build_exam_50.py)
-  external_exam_dataset_path: "ares/datasets/external_exam_benchmark_50.json"
+  # Disjoint pools: HumanEvalPack (arena pool -> 100 sampled per run) vs Exam Pool 65 (8 MLCQ + 40 QuixBugs + 12 Agent-Green + 5 CleanVul -> 50 sampled per run)
+  self_play_dataset_path: "ares/datasets/humanevalpack_arena_pool.json"
+  arena_sample_size: 100
+  external_exam_dataset_path: "ares/datasets/exam_pool_65.json"
+  exam_sample_size: 50
+  sample_seed: 42
   generated_dataset_dir: "generated_datasets"
   save_generated_bugs: true
 

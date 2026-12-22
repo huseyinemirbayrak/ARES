@@ -134,7 +134,8 @@ def _cli(tmp_path: Path, *extra: str) -> int:
     )
 
 
-def test_cli_resume_in_off_mode(tmp_path: Path) -> None:
+def test_cli_resume_in_off_mode(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr("ares.cli.ENFORCE_STANDARD_PROTOCOL", False)
     assert _cli(tmp_path, "--turns", "2", "--memory-mode", "off", "--fresh-memory") == 0
     assert _json(tmp_path / "o" / "progress.json")["memory_mode"] == "off"
 
@@ -147,13 +148,15 @@ def test_cli_resume_in_off_mode(tmp_path: Path) -> None:
     assert _json(tmp_path / "m" / "cognee_portable_graph.json")["summary"]["total_nodes"] == 0
 
 
-def test_cli_refuses_to_resume_with_other_memory_mode(tmp_path: Path) -> None:
+def test_cli_refuses_to_resume_with_other_memory_mode(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr("ares.cli.ENFORCE_STANDARD_PROTOCOL", False)
     assert _cli(tmp_path, "--turns", "1", "--memory-mode", "off", "--fresh-memory") == 0
     assert _cli(tmp_path, "--turns", "2", "--memory-mode", "on", "--resume") == 2
     assert len(_turns(tmp_path / "o")) == 1
 
 
-def test_cli_off_mode_refuses_non_empty_store(tmp_path: Path) -> None:
+def test_cli_off_mode_refuses_non_empty_store(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr("ares.cli.ENFORCE_STANDARD_PROTOCOL", False)
     assert _cli(tmp_path, "--turns", "2", "--fresh-memory") == 0  # on mode fills the store
     assert _cli(tmp_path, "--turns", "2", "--memory-mode", "off") == 2
     # --fresh-memory clears it, so the control run can start
